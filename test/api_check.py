@@ -51,7 +51,7 @@ def c_structs(header):
 
 def goose_api(src):
     out = {}
-    for name, params in re.findall(r'extern "(\w+)" fn \w+\((.*?)\)', src, re.S):
+    for params, name in re.findall(r'extern fn \w+\((.*?)\)[^;]*?=\s*"(\w+)"\s*;', src, re.S):
         out[name] = [p for p in params.split(",") if p.strip()]
     return out
 

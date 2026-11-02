@@ -42,18 +42,18 @@ struct GlyphMetrics { advance: i32, lsb: i32, x0: i32, y0: i32, x1: i32, y1: i32
 // A rasterized glyph: w x h, its top left (xoff, yoff) from the pen (y down).
 struct GlyphBitmap { w: i32, h: i32, xoff: i32, yoff: i32 }
 
-extern "gs_gfx2d_font_load" fn font_load(ttf: const u8[:], index: i64) -> Font;
-extern "gs_gfx2d_font_release" fn font_release(f: Font);
-extern "gs_gfx2d_font_is_valid" fn is_valid(f: Font) -> bool;
+extern fn font_load(ttf: const u8[:], index: i64) -> Font = "gs_gfx2d_font_load";
+extern fn font_release(f: Font) = "gs_gfx2d_font_release";
+extern fn is_valid(f: Font) -> bool = "gs_gfx2d_font_is_valid";
 // How many fonts a font file (a collection, .ttc, can have several) holds.
-extern "gs_gfx2d_font_count" fn font_count(ttf: const u8[:]) -> i64;
-extern "gs_gfx2d_font_info" fn font_info_into(f: Font, out: FontMetrics&) -> bool;
-extern "gs_gfx2d_font_glyph" fn glyph_index(f: Font, codepoint: u32) -> i32;
-extern "gs_gfx2d_glyph_info" fn glyph_info_into(f: Font, glyph: i32, out: GlyphMetrics&) -> bool;
-extern "gs_gfx2d_font_kern" fn kern(f: Font, glyph1: i32, glyph2: i32) -> i32;
-extern "gs_gfx2d_glyph_sdf" fn glyph_sdf(f: Font, glyph: i32, scale: f32, padding: i32,
-                                         on_edge: u8, dist_scale: f32, out: u8[:],
-                                         info: GlyphBitmap&) -> bool;
+extern fn font_count(ttf: const u8[:]) -> i64 = "gs_gfx2d_font_count";
+extern fn font_info_into(f: Font, out: FontMetrics&) -> bool = "gs_gfx2d_font_info";
+extern fn glyph_index(f: Font, codepoint: u32) -> i32 = "gs_gfx2d_font_glyph";
+extern fn glyph_info_into(f: Font, glyph: i32, out: GlyphMetrics&) -> bool = "gs_gfx2d_glyph_info";
+extern fn kern(f: Font, glyph1: i32, glyph2: i32) -> i32 = "gs_gfx2d_font_kern";
+extern fn glyph_sdf(f: Font, glyph: i32, scale: f32, padding: i32,
+                    on_edge: u8, dist_scale: f32, out: u8[:],
+                    info: GlyphBitmap&) -> bool = "gs_gfx2d_glyph_sdf";
 
 // --- fonts -------------------------------------------------------------------------------
 
