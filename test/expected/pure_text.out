@@ -13,6 +13,8 @@ wrapped: 4 lines: ["the quick", "brown fox", "jumps over", "the lazy dog"]
 each fits: true; measured height 77.44 = 4 x 19.36
 long paragraph: 80 lines, each full and fitting true
 a word wider than the wrap: line lengths 1 20 1 
+break_lines agrees with layout: wrapped true, paragraph true, unwrapped true, a long word true
+rows: newlines 0-1>2 2-2>3 3-4>5 5-5>5; spaces kept 0-3>4 4-7>7; a break at a run of spaces 0-3>7 7-10>10; leading spaces 0-5>6 6-9>9; empty 0-0>0
 positions of Hello: 5, bytes [0, 1, 2, 3, 4], stretches meet and end at the width true, line 0 at y 0.0
 UTF-8 bytes: [0, 1, 3, 6, 10]
 kerned: V's pen before A's width true, stretches end at AV's width true

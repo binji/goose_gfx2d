@@ -599,6 +599,24 @@ fn each_line<F>(s: const u8[:], style: TextStyle) {
     }
 }
 
+// The rows text(…, s, style, …) draws s in, for a program that lays out,
+// scrolls or edits wrapped text itself: each row's bytes s[start..end],
+// where the next row starts (`next`, past the newline or the spaces that
+// ended this one; s.len for the last), and its width in pixels. These are
+// each_line's rows, the ones text and measure_text draw and measure. With
+// a wrap width a row ends at its last word, the spaces after it on
+// neither row; without one, at the newline, spaces and all.
+struct TextRow { start: i64, end: i64, next: i64, width: f32 }
+
+fn break_lines(s: const u8[:], style: TextStyle) -> TextRow[] {
+    var rows: TextRow[>..] = [];
+    each_line(s, style) { a, b =>
+        if rows.len > 0 { rows[rows.len - 1].next = a; }
+        rows.push(TextRow { a, b, s.len, line_width(s, a, b, style) as f32 });
+    };
+    rows
+}
+
 // s laid out in `style`, once: its lines, each a run of placed glyphs
 // (from pen x 0, with the byte their character starts at), the bytes of s
 // it shows and a width, in the two arrays below until the next layout.

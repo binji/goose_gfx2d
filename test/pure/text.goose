@@ -91,6 +91,40 @@ fn main() {
     };
     print("a word wider than the wrap: line lengths ", long_word);
 
+    // break_lines: the rows text draws. With a wrap width they agree with
+    // layout's lines, bytes and widths; each is no wider than the wrap
+    // unless it is one word; and each row's next is where the next starts.
+    fn rows_ok(s: const u8[:], st: gfx2d::TextStyle) -> bool {
+        let rows = gfx2d::break_lines(s, st);
+        gfx2d::layout(s, st);
+        if rows.len != gfx2d::laid_lines.len { return false; }
+        for row, k in rows {
+            let l = gfx2d::laid_lines[k];
+            if row.start != l.from || row.end != l.to || row.width != l.width { return false; }
+            let next = if k + 1 < rows.len { rows[k + 1].start } else { s.len };
+            if row.next != next { return false; }
+            var one_word = true;
+            for c in s[row.start..row.end] { if c == ' ' { one_word = false; } }
+            if st.wrap_width > 0.0 && row.width > st.wrap_width && !one_word { return false; }
+        }
+        true
+    }
+    print("break_lines agrees with layout: wrapped ", rows_ok(text, style), ", paragraph ", rows_ok(para, narrow),
+          ", unwrapped ", rows_ok("one\ntwo  \n\n  three", gfx2d::TextStyle { size: 32 }), ", a long word ",
+          rows_ok("a supercalifragilistic b", gfx2d::TextStyle { size: 16, wrap_width: 30 }));
+    fn rows_of(s: const u8[:], st: gfx2d::TextStyle) -> u8[] {
+        var out: u8[>..] = [];
+        for row in gfx2d::break_lines(s, st) { out.append(str(" ", row.start, "-", row.end, ">", row.next)); }
+        out
+    }
+    // Newlines end rows (an empty one between two), and without a wrap a
+    // row keeps its spaces; with one, a run of spaces where a row breaks is
+    // on neither row, and one at a row's start is on it.
+    let word_wide = gfx2d::TextStyle { size: 16, wrap_width: 40 };
+    print("rows: newlines", rows_of("x\n\ny\n", gfx2d::TextStyle { size: 32 }), "; spaces kept", rows_of("x  \n  y", gfx2d::TextStyle { size: 32 }),
+          "; a break at a run of spaces", rows_of("aaa    bbb", word_wide), "; leading spaces",
+          rows_of("  aaa bbb", word_wide), "; empty", rows_of("", gfx2d::TextStyle { size: 32 }));
+
     // Glyph positions: one for each character as drawn, with its byte, its
     // pen, and a stretch of the line; the stretches meet, rise, and end at
     // the line's width.

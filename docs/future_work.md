@@ -57,7 +57,7 @@ glyphs); they are spelled out here.
    are right, and kerning and letter spacing move them as they move the
    drawing.
 
-5. **No line breaking of the program's own.** A program that lays out,
+5. ~~**No line breaking of the program's own.**~~ Done. A program that lays out,
    scrolls or edits wrapped text itself needs the rows `text` would draw.
    `each_line` does the breaking but is internal.
    *Change:* `break_lines(s, style) -> TextRow[]`, with
