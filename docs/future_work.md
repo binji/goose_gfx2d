@@ -69,7 +69,7 @@ glyphs); they are spelled out here.
    one word, and that newlines and runs of spaces end and start rows
    where they should.
 
-6. **`measure_text` gives a size, not where the text is.** With an
+6. ~~**`measure_text` gives a size, not where the text is.**~~ Done. With an
    alignment or a baseline other than the defaults, the program works out
    where the box lands itself.
    *Change:* `text_bounds(x, y, s, style) -> Rect`, the box `text(x, y, s,

@@ -83,6 +83,41 @@ fn main() {
     };
     print("bottom: above ", bb.w <= 100);
 
+    // text_bounds: in each alignment and baseline, every pixel of ink is
+    // inside the bounds (a pixel of antialiasing aside), they are no more
+    // than a side bearing (and that pixel) wider than the ink, and a line
+    // height high for each line.
+    let two = "Hgjy\nfx";
+    let style24 = gfx2d::TextStyle { size: 24 };
+    let f = gfx2d::default_font();
+    let k = 24.0 / gfx2d::metrics_of(f).units_per_em;
+    var bearing = 0.0;
+    for c in two {
+        if c == '\n' { continue; }
+        var gm = gfx2d::GlyphMetrics { 0, 0, 0, 0, 0, 0 };
+        gfx2d::glyph_info_into(f, gfx2d::glyph_index(f, c), gm);
+        bearing = max(bearing, max(gm.lsb, gm.advance - gm.x1) * k);
+    }
+    var inside = 0;
+    var tight = 0;
+    var cases = 0;
+    for align in [gfx2d::ALIGN_LEFT, gfx2d::ALIGN_CENTER, gfx2d::ALIGN_RIGHT] {
+        for baseline in [gfx2d::BASELINE_TOP, gfx2d::BASELINE_MIDDLE, gfx2d::BASELINE_ALPHABETIC, gfx2d::BASELINE_BOTTOM] {
+            let st = gfx2d::TextStyle { size: 24, align: align as i32, baseline: baseline as i32 };
+            let r = gfx2d::text_bounds(128, 64, two, st);
+            let ib, inn = ink() { gfx2d::text(128, 64, two, st, black); };
+            cases++;
+            // Pixel x covers [x, x + 1).
+            if ib.x >= r.x - 1 && ib.z + 1 <= r.x + r.w + 1 && ib.y >= r.y - 1 && ib.w + 1 <= r.y + r.h + 1 { inside++; }
+            if ib.x - r.x <= bearing + 1 && r.x + r.w - (ib.z + 1) <= bearing + 1 { tight++; }
+        }
+    }
+    let r2 = gfx2d::text_bounds(0, 0, two, style24);
+    let m2 = gfx2d::measure_text(two, style24);
+    print("text_bounds: ink inside ", inside, " of ", cases, ", within a side bearing ", tight, " of ", cases,
+          "; as measure_text ", r2.w == m2.x && r2.h == m2.y, ", two line heights ",
+          abs(r2.h - 2 * gfx2d::font_line_height(f, 24)) < 0.001);
+
     // An outline of glyphs whose strokes are wider than it covers less than
     // they do, around the same place.
     let ob, on = ink() {

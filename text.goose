@@ -704,6 +704,26 @@ fn glyph_positions(x: f64, y: f64, s: const u8[:], style: TextStyle) -> GlyphPos
     out
 }
 
+// The box text(x, y, s, style, …) draws s in, alignment and baseline
+// applied, in the space x and y are in: from the leftmost line's start to
+// the rightmost line's end (so as wide as measure_text), and from the first
+// line's top to the last line's bottom, a line height each. The ink is
+// inside it but for a pixel of antialiasing and any glyph that reaches
+// past its advance, and an outline's half width.
+fn text_bounds(x: f64, y: f64, s: const u8[:], style: TextStyle) -> Rect {
+    layout(s, style);
+    let lh = font_line_height(style_font(style), style.size) * style.line_spacing;
+    let top = first_baseline(y, laid_lines.len, style) - font_ascent(style_font(style), style.size);
+    var lo = 1e30;
+    var hi = -1e30;
+    for l in laid_lines {
+        let left = line_left(x, l.width, style);
+        lo = min(lo, left);
+        hi = max(hi, left + l.width);
+    }
+    rect_of(lo, top, hi - lo, laid_lines.len * lh)
+}
+
 // The caret nearest p in s drawn by text(x, y, s, style, …): the byte
 // offset in s it goes before, from 0 to s.len. The line is the one p is
 // across from (the first above them all, the last below), the caret
