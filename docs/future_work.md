@@ -4,8 +4,8 @@ Features to add, as a list of changes, each small enough to review as one
 commit. Each item says what is missing, what to change, and how to check
 it. Strike items out as they land.
 
-Some overlap the follow-ups at the end of [gfx2d.md](gfx2d.md) (SVG arcs,
-bitmap glyphs); they are spelled out here.
+Some overlap the follow-ups at the end of [gfx2d.md](gfx2d.md) (bitmap
+glyphs); they are spelled out here.
 
 ## Paths
 
@@ -21,7 +21,7 @@ bitmap glyphs); they are spelled out here.
    a square's corners rounded by `arc_to` have the area of
    `rounded_rect`'s, and the degenerate cases add one line.
 
-2. **`svg_path` refuses elliptical arcs (`A`, `a`).** Most SVG exported
+2. ~~**`svg_path` refuses elliptical arcs (`A`, `a`).**~~ Done. Most SVG exported
    from editors uses them, so a real icon often fails to parse.
    *Change:* parse `rx ry rotation large-arc sweep x y`, the flags also
    packed without separators (`a1 1 0 00 1 1`), and convert from endpoint

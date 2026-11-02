@@ -410,10 +410,80 @@ fn main() {
           gfx2d::current_point(curves), ", bounds ", gfx2d::bounds(curves));
     var nums = gfx2d::Path {};
     print("svg numbers: ", gfx2d::svg_path(nums, "M.5.5L1e1-2.5e0"), " ", nums.els[1]);
-    var arc = gfx2d::Path {};
     var junk = gfx2d::Path {};
-    print("svg arc: ", gfx2d::svg_path(arc, "M0 0A10 10 0 0 1 20 0"), ", junk: ", gfx2d::svg_path(junk, "M0 0 L x"),
-          ", leading number: ", gfx2d::svg_path(junk, "10 10"));
+    print("svg junk: ", gfx2d::svg_path(junk, "M0 0 L x"), ", leading number: ", gfx2d::svg_path(junk, "10 10"),
+          ", an arc's flag 2: ", gfx2d::svg_path(junk, "M0 0A10 10 0 2 1 20 0"));
+
+    // SVG arcs, each flag combination: an ellipse at (50, 50) with radii 30
+    // and 15 turned 30°, from its point at 0.3 radians to its point at 2,
+    // against the same arcs built by arc and moved by transform. The large
+    // arc sweeping counterclockwise is about the same center; the other two
+    // about the center mirrored through the chord's middle, where the end
+    // points are at the angles' opposites the other way round.
+    fn same_points(a: const gfx2d::Path&, b: const gfx2d::Path&) -> bool {
+        if a.els.len != b.els.len { return false; }
+        fn el_points(e: gfx2d::PathEl) -> float2[] {
+            match e {
+                Move v => [v.p],
+                Line v => [v.p],
+                Quad v => [v.c, v.p],
+                Cubic v => [v.c1, v.c2, v.p],
+                Close => [],
+            }
+        }
+        for e, i in a.els {
+            let pa = el_points(e);
+            let pb = el_points(b.els[i]);
+            if pa.len != pb.len { return false; }
+            for q, j in pa { if length(q - pb[j]) > 0.001 { return false; } }
+        }
+        true
+    }
+    let turn = 30 * PI / 180;
+    let place = gfx2d::mul(gfx2d::translation(50, 50), gfx2d::rotation(turn));
+    let p0 = gfx2d::apply(place, float2 { (30 * cos(0.3)) as f32, (15 * sin(0.3)) as f32 });
+    let p1 = gfx2d::apply(place, float2 { (30 * cos(2.0)) as f32, (15 * sin(2.0)) as f32 });
+    let other = gfx2d::mul(gfx2d::translation(p0 + p1 - float2 { 50, 50 }), gfx2d::rotation(turn));
+    fn flags(name: const u8[:], d: const u8[:], a0: f64, a1: f64, m: gfx2d::Affine) {
+        var want = gfx2d::Path {};
+        gfx2d::arc(want, 0, 0, 30, 15, a0, a1);
+        gfx2d::transform(want, m);
+        var got = gfx2d::Path {};
+        let ok = gfx2d::svg_path(got, d);
+        print("svg arc, ", name, ": ", ok, ", ", got.els.len, " elements, as arc ",
+              same_points(got, want));
+    }
+    // p0 is (72.60397, 68.16897), p1 (32.36846, 55.56992).
+    print("p0, p1 as written: ", length(p0 - float2 { 72.60397, 68.16897 }) < 0.0001,
+          " ", length(p1 - float2 { 32.36846, 55.56992 }) < 0.0001);
+    flags("small, clockwise", "M72.60397 68.16897A30 15 30 0 1 32.36846 55.56992", 0.3, 2.0, place);
+    flags("large, counterclockwise", "M72.60397 68.16897A30 15 30 1 0 32.36846 55.56992", 0.3, 2.0 - TAU, place);
+    flags("small, counterclockwise", "M72.60397 68.16897A30 15 30 0 0 32.36846 55.56992", 2.0 + PI, 0.3 + PI, other);
+    flags("large, clockwise", "M72.60397 68.16897A30 15 30 1 1 32.36846 55.56992", 2.0 + PI, 0.3 + PI + TAU, other);
+    // Two half circles are a circle; relative, with the flags packed.
+    var halves = gfx2d::Path {};
+    let halves_ok = gfx2d::svg_path(halves, "M0 50A50 50 0 0 1 100 50a50 50 0 01-100 0z");
+    check("svg half-circle arcs", fill_area(halves, gfx2d::NONZERO, 0), PI * 2500, 1);
+    print("svg half circles read: ", halves_ok, ", pen back at ", gfx2d::current_point(halves));
+    // Radii too small to reach are scaled up: a half circle on the chord.
+    var small = gfx2d::Path {};
+    let small_ok = gfx2d::svg_path(small, "M0 0A1 1 0 0 1 100 0z");
+    check("svg arc, radii scaled up", fill_area(small, gfx2d::NONZERO, 0), PI * 2500 / 2, 1);
+    // A zero radius is a line; a zero-length arc, nothing; a negative
+    // radius, its size.
+    var flat = gfx2d::Path {};
+    print("svg arc, zero radius: ", small_ok && gfx2d::svg_path(flat, "M0 0A0 5 0 0 1 10 10"), " ",
+          flat.els.len, " ", flat.els[1]);
+    var still = gfx2d::Path {};
+    print("svg arc, zero length: ", gfx2d::svg_path(still, "M5 5A10 10 0 0 1 5 5L6 6"), " ", still.els.len);
+    var negative = gfx2d::Path {};
+    var positive = gfx2d::Path {};
+    print("svg arc, negative radii: ", gfx2d::svg_path(negative, "M0 0A-30 -15 30 0 1 40 10")
+          && gfx2d::svg_path(positive, "M0 0A30 15 30 0 1 40 10") && same_points(negative, positive));
+    // Arguments repeated, as SVG allows.
+    var repeated_arcs = gfx2d::Path {};
+    print("svg arc, repeated: ", gfx2d::svg_path(repeated_arcs, "M0 0A10 10 0 0 1 20 0 10 10 0 0 1 0 0"),
+          ", pen at ", gfx2d::current_point(repeated_arcs));
     // warp moves every point.
     var w = gfx2d::Path {};
     gfx2d::rect(w, 0, 0, 10, 10);

@@ -436,8 +436,8 @@ Goose's namespaces design leaves for later).
   is to put the fringe only on the stretches of edges that are fill
   boundaries, which the band sweep already finds (the edges at span ends).
 * **SVG path data** (`svg_path`) and `warp` (every point of a path through
-  a function) came with the Goose logo example. Elliptical arcs aren't
-  parsed.
+  a function) came with the Goose logo example. Elliptical arcs (A) came
+  later, as cubics through the arc's rotation.
 * **Retained meshes:** `tessellate(path, rule, scale)` and
   `tessellate_stroke(path, stroke, scale)` make a `Mesh` once, in the
   path's own space with the curves flattened and the fringe sized for

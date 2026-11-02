@@ -104,16 +104,29 @@ fn is_drawing(p: const Path&) -> bool {
 fn arc(p: Path&, cx: f64, cy: f64, rx: f64, ry: f64, a0: f64, a1: f64) {
     let start = pt(cx + rx * cos(a0), cy + ry * sin(a0));
     if is_drawing(p) { p.line_to(start.x, start.y); } else { p.move_to(start.x, start.y); }
-    let sweep = clamp(a1 - a0, -TAU, TAU);
+    arc_cubics(p, cx, cy, rx, ry, 0, a0, clamp(a1 - a0, -TAU, TAU));
+}
+
+// The cubics of an elliptical arc, of at most a quarter turn each, from
+// angle a0 through `sweep`, its axes turned by `rotation` (radians): no
+// line or move to its start, which must be the pen.
+fn arc_cubics(p: Path&, cx: f64, cy: f64, rx: f64, ry: f64, rotation: f64, a0: f64, sweep: f64) {
     let n = max(1, ceil(abs(sweep) / (PI / 2) - 0.000001) as i64);
     let step = sweep / n;
     let k = 4.0 / 3.0 * tan(step / 4);
+    let cr = cos(rotation);
+    let sr = sin(rotation);
+    // A point (u, v) in the ellipse's own axes, on the page.
+    fn at(u: f64, v: f64) -> f64, f64 {
+        return cx + cr * rx * u - sr * ry * v, cy + sr * rx * u + cr * ry * v;
+    }
     for i in n {
         let s = a0 + step * i;
         let e = s + step;
-        p.cubic_to(cx + rx * (cos(s) - k * sin(s)), cy + ry * (sin(s) + k * cos(s)),
-                   cx + rx * (cos(e) + k * sin(e)), cy + ry * (sin(e) - k * cos(e)),
-                   cx + rx * cos(e), cy + ry * sin(e));
+        let c1x, c1y = at(cos(s) - k * sin(s), sin(s) + k * cos(s));
+        let c2x, c2y = at(cos(e) + k * sin(e), sin(e) - k * cos(e));
+        let ex, ey = at(cos(e), sin(e));
+        p.cubic_to(c1x, c1y, c2x, c2y, ex, ey);
     }
 }
 fn arc(p: Path&, cx: f64, cy: f64, r: f64, a0: f64, a1: f64) { p.arc(cx, cy, r, r, a0, a1); }
@@ -249,11 +262,10 @@ fn warp<F>(p: Path&) {
 }
 
 // SVG path data (the `d` of a <path>) appended to p: M, L, H, V, C, S, Q,
-// T and Z, absolute and relative (lower case), with a command's
+// T, A and Z, absolute and relative (lower case), with a command's
 // arguments repeated as SVG allows, and numbers as SVG writes them
-// ("-217-29", ".5.5", "1e-3"). Elliptical arcs (A) are not supported:
-// false, and the path as far as the data was read, for them or for data
-// that is not a path.
+// ("-217-29", ".5.5", "1e-3"), and A's flags packed ("a1 1 0 00 1 1").
+// For data that is not a path, false, and the path as far as it was read.
 fn svg_path(p: Path&, d: const u8[:]) -> bool {
     var i = 0;
     var cmd: u8 = 0;
@@ -311,6 +323,15 @@ fn svg_path(p: Path&, d: const u8[:]) -> bool {
     fn more() -> bool {
         skip();
         i < d.len && ((d[i] >= '0' && d[i] <= '9') || d[i] == '-' || d[i] == '+' || d[i] == '.')
+    }
+    // An arc's flag: one character, 0 or 1, needing no separator after it.
+    fn flag() -> bool, bool {
+        skip();
+        if i < d.len && (d[i] == '0' || d[i] == '1') {
+            i++;
+            return d[i - 1] == '1', true;
+        }
+        return false, false;
     }
     fn point(relative: bool) -> float2, bool {
         let x, okx = number();
@@ -399,7 +420,18 @@ fn svg_path(p: Path&, d: const u8[:]) -> bool {
                 ctrl = c1;
                 cur = q;
             },
-            _ => { return false; },     // 'A', or not a command
+            'A' => {
+                let rx0, ok1 = number();
+                let ry0, ok2 = number();
+                let degrees, ok3 = number();
+                let large, ok4 = flag();
+                let sweep, ok5 = flag();
+                let q, ok6 = point(rel);
+                if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6) { return false; }
+                p.svg_arc(cur, q, abs(rx0), abs(ry0), degrees * PI / 180, large, sweep);
+                cur = q;
+            },
+            _ => { return false; },     // not a command
         }
         last = up;
         if !more() && i < d.len && !((d[i] >= 'A' && d[i] <= 'Z') || (d[i] >= 'a' && d[i] <= 'z')) {
@@ -407,6 +439,56 @@ fn svg_path(p: Path&, d: const u8[:]) -> bool {
         }
     }
     true
+}
+
+// An SVG arc from the pen, `from`, to `to`, converted from endpoint to
+// center form as the SVG spec's appendix F.6.5 does: radii too small to
+// reach scaled up until they do, a zero radius a line, and a zero-length
+// arc nothing.
+fn svg_arc(p: Path&, from: float2, to: float2, rx0: f64, ry0: f64, rotation: f64, large: bool, sweep: bool) {
+    if from.x == to.x && from.y == to.y { return; }
+    if rx0 == 0.0 || ry0 == 0.0 {
+        p.line_to(to.x, to.y);
+        return;
+    }
+    var rx = rx0;
+    var ry = ry0;
+    let cr = cos(rotation);
+    let sr = sin(rotation);
+    // The midpoint of the chord, in the ellipse's axes, from (F.6.5.1).
+    let hx: f64 = (from.x - to.x) * 0.5;
+    let hy: f64 = (from.y - to.y) * 0.5;
+    let x1 = cr * hx + sr * hy;
+    let y1 = -sr * hx + cr * hy;
+    // Radii scaled up to reach (F.6.6.2).
+    let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
+    if lambda > 1.0 {
+        rx *= sqrt(lambda);
+        ry *= sqrt(lambda);
+    }
+    // The center, on the side the flags pick (F.6.5.2, F.6.5.3).
+    let rx2 = rx * rx;
+    let ry2 = ry * ry;
+    let den = rx2 * y1 * y1 + ry2 * x1 * x1;
+    var co = sqrt(max(0.0, (rx2 * ry2 - den) / den));
+    if large == sweep { co = -co; }
+    let ux = co * rx * y1 / ry;
+    let uy = -co * ry * x1 / rx;
+    let cx = cr * ux - sr * uy + (from.x + to.x) * 0.5;
+    let cy = sr * ux + cr * uy + (from.y + to.y) * 0.5;
+    // The angles (F.6.5.5, F.6.5.6): sweep set is clockwise on the screen,
+    // as arc's increasing angles are.
+    let a0 = atan2((y1 - uy) / ry, (x1 - ux) / rx);
+    let a1 = atan2((-y1 - uy) / ry, (-x1 - ux) / rx);
+    var turn = a1 - a0;
+    if sweep && turn < 0.0 { turn += TAU; }
+    if !sweep && turn > 0.0 { turn -= TAU; }
+    arc_cubics(p, cx, cy, rx, ry, rotation, a0, turn);
+    // Ending exactly at `to`, where the data's next relative command starts.
+    match p.els[p.els.len - 1] {
+        Cubic c => { p.els[p.els.len - 1] = PathEl.Cubic { c.c1, c.c2, to }; },
+        _ => {},
+    }
 }
 
 // The bounds of the path's points, control points included.

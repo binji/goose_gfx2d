@@ -67,7 +67,19 @@ svg rect: true area 5000.0
 svg compact relative: true area 5000.0
 svg curves: true, 8 elements, pen at vec2<f32> { 20.0, 50.0 }, bounds gfx2d::Rect { 0.0, -17.0, 110.0, 134.0 }
 svg numbers: true Line { vec2<f32> { 10.0, -2.5 } }
-svg arc: false, junk: false, leading number: false
+svg junk: false, leading number: false, an arc's flag 2: false
+p0, p1 as written: true true
+svg arc, small, clockwise: true, 3 elements, as arc true
+svg arc, large, counterclockwise: true, 4 elements, as arc true
+svg arc, small, counterclockwise: true, 3 elements, as arc true
+svg arc, large, clockwise: true, 4 elements, as arc true
+svg half-circle arcs: ok
+svg half circles read: true, pen back at vec2<f32> { 0.0, 50.0 }
+svg arc, radii scaled up: ok
+svg arc, zero radius: true 2 Line { vec2<f32> { 10.0, 10.0 } }
+svg arc, zero length: true 2
+svg arc, negative radii: true
+svg arc, repeated: true, pen at vec2<f32> { 0.0, 0.0 }
 warped: gfx2d::Rect { 0.0, 0.0, 20.0, 10.0 } area 100.0
 diamond grid: ok
 diamond grid, even-odd: ok
