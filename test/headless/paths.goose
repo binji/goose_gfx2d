@@ -119,6 +119,25 @@ fn main() {
     px = gfx::read_pixels(target);
     print("mesh: the fill's pixels ", px == by_fill, ", ", gfx2d::stats().triangles, " triangles");
 
+    // A path's rounded rect with a radius for each corner covers the pixels
+    // the shape with the same radii does: no pixel well covered by one and
+    // well uncovered by the other, and the same coverage in all, to about a
+    // tenth of a pixel per pixel of outline.
+    let corners = float4 { 0, 12, 30, 6 };
+    let analytic = area() { gfx2d::rounded_rect(20.3, 30.6, 80.4, 60.2, corners, white); };
+    let shape_px = copy(px);
+    var rounded = gfx2d::Path {};
+    gfx2d::rounded_rect(rounded, 20.3, 30.6, 80.4, 60.2, corners);
+    let filled = area() { gfx2d::fill(rounded, white); };
+    var disagree = 0;
+    for i in W * W {
+        let a = shape_px[i * 4];
+        let b = px[i * 4];
+        if (a >= 192 && b <= 64) || (a <= 64 && b >= 192) { disagree++; }
+    }
+    check_area("rounded rect path, per-corner radii", filled, analytic, 25);
+    print("rounded rect path against the shape: ", disagree, " pixels disagree");
+
     // Shapes and paths keep the order they were drawn in.
     gfx2d::draw_into(target, gfx2d::BLACK) {
         gfx2d::rect(0, 0, 20, 20, gfx2d::RED);

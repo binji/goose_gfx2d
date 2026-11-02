@@ -153,6 +153,23 @@ fn main() {
     var rr = gfx2d::Path {};
     gfx2d::rounded_rect(rr, 0, 0, 100, 60, 10);
     check("rounded rect", fill_area(rr, gfx2d::NONZERO, 0), 6000 - (4 - PI) * 100, 0.5);
+    // A radius for each corner (top left, top right, bottom right, bottom
+    // left): each corner cuts off (1 - π/4) r². Each is clamped to half
+    // the shorter side; a zero is a sharp corner.
+    let cut = 1 - PI / 4;
+    var mixed = gfx2d::Path {};
+    gfx2d::rounded_rect(mixed, 0, 0, 100, 60, float4 { 0, 10, 20, 5 });
+    check("rounded rect, mixed radii", fill_area(mixed, gfx2d::NONZERO, 0), 6000 - cut * (100 + 400 + 25), 0.5);
+    print("rounded rect, mixed radii: starts at the sharp corner ", mixed.els[0], ", bounds ", gfx2d::bounds(mixed));
+    var clamped = gfx2d::Path {};
+    gfx2d::rounded_rect(clamped, 0, 0, 100, 60, float4 { 0, 100, 0, -5 });
+    check("rounded rect, radii clamped", fill_area(clamped, gfx2d::NONZERO, 0), 6000 - cut * 900, 0.5);
+    var flipped = gfx2d::Path {};
+    gfx2d::rounded_rect(flipped, 100, 60, -100, -60, float4 { 0, 10, 20, 5 });
+    check("rounded rect, negative sizes", fill_area(flipped, gfx2d::NONZERO, 0), fill_area(mixed, gfx2d::NONZERO, 0), 0.01);
+    var sharp = gfx2d::Path {};
+    gfx2d::rounded_rect(sharp, 0, 0, 100, 60, float4_0);
+    print("rounded rect, no radii: ", sharp.els.len, " elements, area ", fill_area(sharp, gfx2d::NONZERO, 0));
     // The same corners rounded by arc_to, from the middle of the top edge.
     var corners = gfx2d::Path {};
     gfx2d::move_to(corners, 50, 0);

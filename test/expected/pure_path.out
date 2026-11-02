@@ -13,6 +13,11 @@ bow tie: ok
 star(): ok
 hexagon: ok
 rounded rect: ok
+rounded rect, mixed radii: ok
+rounded rect, mixed radii: starts at the sharp corner Move { vec2<f32> { 0.0, 0.0 } }, bounds gfx2d::Rect { 0.0, 0.0, 100.0, 60.0 }
+rounded rect, radii clamped: ok
+rounded rect, negative sizes: ok
+rounded rect, no radii: 5 elements, area 6000.0
 arc_to corners: ok
 arc_to corners, counterclockwise: ok
 arc_to 45°, end: ok

@@ -32,7 +32,7 @@ glyphs); they are spelled out here.
    combination, compared with the same arcs built by `arc` and
    `transform`; a path of half-circle arcs with the area of a circle.
 
-3. **A path's rounded rect has one radius.** The shape `rounded_rect`
+3. ~~**A path's rounded rect has one radius.**~~ Done. The shape `rounded_rect`
    takes a `float4` of radii for each corner, but
    `rounded_rect(p: Path&, …)` takes one, so a tab or a speech bubble
    can't be built as a path to stroke or clip by.

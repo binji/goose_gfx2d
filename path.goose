@@ -189,16 +189,31 @@ fn rect(p: Path&, x: f64, y: f64, w: f64, h: f64) {
     p.close();
 }
 fn rounded_rect(p: Path&, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    let rr = clamp(r, 0.0, min(abs(w), abs(h)) * 0.5);
-    if rr <= 0.0 {
+    p.rounded_rect(x, y, w, h, float4 { r as f32, r as f32, r as f32, r as f32 });
+}
+// A radius for each corner, in the shape rounded_rect's order: top left,
+// top right, bottom right, bottom left. Each is clamped to half the
+// shorter side, as the shape's are; a zero radius is a sharp corner.
+fn rounded_rect(p: Path&, x: f64, y: f64, w: f64, h: f64, radii: float4) {
+    let most = min(abs(w), abs(h)) * 0.5;
+    let tl = clamp(radii.x as f64, 0.0, most);
+    let tr = clamp(radii.y as f64, 0.0, most);
+    let br = clamp(radii.z as f64, 0.0, most);
+    let bl = clamp(radii.w as f64, 0.0, most);
+    if tl <= 0.0 && tr <= 0.0 && br <= 0.0 && bl <= 0.0 {
         p.rect(x, y, w, h);
         return;
     }
-    p.move_to(x + rr, y);
-    p.arc(x + w - rr, y + rr, rr, -PI / 2, 0);
-    p.arc(x + w - rr, y + h - rr, rr, 0, PI / 2);
-    p.arc(x + rr, y + h - rr, rr, PI / 2, PI);
-    p.arc(x + rr, y + rr, rr, PI, PI * 1.5);
+    // The corners are the ones on the screen, whatever the sizes' signs.
+    let x0 = min(x, x + w);
+    let y0 = min(y, y + h);
+    let x1 = max(x, x + w);
+    let y1 = max(y, y + h);
+    p.move_to(x0 + tl, y0);
+    if tr > 0.0 { p.arc(x1 - tr, y0 + tr, tr, -PI / 2, 0); } else { p.line_to(x1, y0); }
+    if br > 0.0 { p.arc(x1 - br, y1 - br, br, 0, PI / 2); } else { p.line_to(x1, y1); }
+    if bl > 0.0 { p.arc(x0 + bl, y1 - bl, bl, PI / 2, PI); } else { p.line_to(x0, y1); }
+    if tl > 0.0 { p.arc(x0 + tl, y0 + tl, tl, PI, PI * 1.5); }
     p.close();
 }
 fn ellipse(p: Path&, cx: f64, cy: f64, rx: f64, ry: f64) {

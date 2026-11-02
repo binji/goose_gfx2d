@@ -134,7 +134,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 |---|---|
 | `struct Path`, `move_to`, `line_to`, `quad_to`, `cubic_to`, `close`, `clear`, `arc` | building |
 | `arc_to(path, x1, y1, x2, y2, r)` | the canvas's `arcTo`: a line from the pen, then an arc of radius r tangent to the lines through (x1, y1); rounds a polyline's corners |
-| `rect`, `rounded_rect`, `circle`, `ellipse`, `polygon`, `regular_polygon`, `star` (each on a `Path&`) | closed shapes as subpaths |
+| `rect`, `rounded_rect`, `circle`, `ellipse`, `polygon`, `regular_polygon`, `star` (each on a `Path&`) | closed shapes as subpaths; `rounded_rect` with one radius or a `float4` for each corner, as the shape |
 | `svg_path(path, d) -> bool` | SVG path data: M, L, H, V, C, S, Q, T, A, Z, absolute and relative |
 | `transform(path, m)`, `warp(path) { q => … }`, `bounds(path)`, `contains(path, p, rule)` | an affine transform; any function of every point (for animating a shape) |
 | `fill(path, c, rule = NONZERO)` | `NONZERO` or `EVEN_ODD`: holes and self-intersections are handled |
