@@ -9,7 +9,7 @@ bitmap glyphs); they are spelled out here.
 
 ## Paths
 
-1. **No `arc_to`.** There is no way to add a circular arc tangent to the
+1. ~~**No `arc_to`.**~~ Done. There was no way to add a circular arc tangent to the
    line from the pen to (x1, y1) and to the line from there to (x2, y2),
    joined to the pen by a line, as the HTML canvas's `arcTo` does. It is
    how rounded corners on arbitrary polylines are drawn.

@@ -118,6 +118,55 @@ fn arc(p: Path&, cx: f64, cy: f64, rx: f64, ry: f64, a0: f64, a1: f64) {
 }
 fn arc(p: Path&, cx: f64, cy: f64, r: f64, a0: f64, a1: f64) { p.arc(cx, cy, r, r, a0, a1); }
 
+// A circular arc of radius r tangent to the line from the pen to (x1, y1)
+// and to the line from there to (x2, y2), joined to the pen by a line, as
+// the HTML canvas's arcTo: a polyline's corner, rounded. With no pen it
+// is a move_to(x1, y1); after a close, the pen is where the closed subpath
+// began. With the three points collinear (or two the same), or r zero or
+// less, it is a line_to(x1, y1).
+fn arc_to(p: Path&, x1: f64, y1: f64, x2: f64, y2: f64, r: f64) {
+    if p.els.len == 0 {
+        p.move_to(x1, y1);
+        return;
+    }
+    let pen = current_point(p);
+    if !is_drawing(p) { p.move_to(pen.x, pen.y); }
+    // Unit directions from the corner to the pen and to (x2, y2).
+    var ax = pen.x - x1;
+    var ay = pen.y - y1;
+    var bx = x2 - x1;
+    var by = y2 - y1;
+    let la = sqrt(ax * ax + ay * ay);
+    let lb = sqrt(bx * bx + by * by);
+    if r <= 0.0 || la < 0.000001 || lb < 0.000001 {
+        p.line_to(x1, y1);
+        return;
+    }
+    ax /= la; ay /= la;
+    bx /= lb; by /= lb;
+    let sin_corner = ax * by - ay * bx;
+    let cos_corner = ax * bx + ay * by;
+    if abs(sin_corner) < 0.000001 {
+        p.line_to(x1, y1);
+        return;
+    }
+    // The corner's angle is θ; the tangent points are r / tan(θ/2) from it
+    // along each line, and the center r / sin(θ/2) along the bisector.
+    let half = atan2(abs(sin_corner), cos_corner) * 0.5;
+    let t = r / tan(half);
+    let mx = ax + bx;
+    let my = ay + by;
+    let lm = sqrt(mx * mx + my * my);
+    let cx = x1 + mx / lm * r / sin(half);
+    let cy = y1 + my / lm * r / sin(half);
+    let a0 = atan2(y1 + ay * t - cy, x1 + ax * t - cx);
+    var a1 = atan2(y1 + by * t - cy, x1 + bx * t - cx);
+    // The arc turns through π - θ, less than half a turn: the short way.
+    if a1 - a0 > PI { a1 -= TAU; }
+    if a1 - a0 < -PI { a1 += TAU; }
+    p.arc(cx, cy, r, a0, a1);
+}
+
 // Closed shapes, each a subpath of its own.
 fn rect(p: Path&, x: f64, y: f64, w: f64, h: f64) {
     p.move_to(x, y);

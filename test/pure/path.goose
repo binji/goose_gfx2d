@@ -153,6 +153,66 @@ fn main() {
     var rr = gfx2d::Path {};
     gfx2d::rounded_rect(rr, 0, 0, 100, 60, 10);
     check("rounded rect", fill_area(rr, gfx2d::NONZERO, 0), 6000 - (4 - PI) * 100, 0.5);
+    // The same corners rounded by arc_to, from the middle of the top edge.
+    var corners = gfx2d::Path {};
+    gfx2d::move_to(corners, 50, 0);
+    gfx2d::arc_to(corners, 100, 0, 100, 60, 10);
+    gfx2d::arc_to(corners, 100, 60, 0, 60, 10);
+    gfx2d::arc_to(corners, 0, 60, 0, 0, 10);
+    gfx2d::arc_to(corners, 0, 0, 100, 0, 10);
+    gfx2d::close(corners);
+    check("arc_to corners", fill_area(corners, gfx2d::NONZERO, 0), fill_area(rr, gfx2d::NONZERO, 0), 0.01);
+    // Turning the other way (counterclockwise on the screen), the same area.
+    var ccw = gfx2d::Path {};
+    gfx2d::move_to(ccw, 50, 0);
+    gfx2d::arc_to(ccw, 0, 0, 0, 60, 10);
+    gfx2d::arc_to(ccw, 0, 60, 100, 60, 10);
+    gfx2d::arc_to(ccw, 100, 60, 100, 0, 10);
+    gfx2d::arc_to(ccw, 100, 0, 0, 0, 10);
+    gfx2d::close(ccw);
+    check("arc_to corners, counterclockwise", fill_area(ccw, gfx2d::NONZERO, 0), fill_area(rr, gfx2d::NONZERO, 0), 0.01);
+    // A 45° corner: the arc ends t = r / tan(22.5°) down the second line;
+    // closed, the triangle to that end, less the corner's kite (t r) but
+    // for its sector (r² (π - θ) / 2).
+    var acute = gfx2d::Path {};
+    gfx2d::move_to(acute, 0, 0);
+    gfx2d::arc_to(acute, 100, 0, 0, 100, 10);
+    let t45 = 10 / tan(PI / 8);
+    let end = gfx2d::current_point(acute);
+    check("arc_to 45°, end", length(end - float2 { (100 - t45 / sqrt(2.0)) as f32, (t45 / sqrt(2.0)) as f32 }), 0, 0.001);
+    gfx2d::close(acute);
+    check("arc_to 45°, area", fill_area(acute, gfx2d::NONZERO, 0),
+          100 * t45 / sqrt(2.0) / 2 - (t45 * 10 - 100 * (PI - PI / 4) / 2), 0.2);
+    // Degenerate: no pen, a move; collinear, a zero radius or a point
+    // repeated, a line to (x1, y1).
+    var none = gfx2d::Path {};
+    gfx2d::arc_to(none, 10, 20, 30, 40, 5);
+    print("arc_to, no pen: ", none.els.len, " ", none.els[0]);
+    var straight = gfx2d::Path {};
+    gfx2d::move_to(straight, 0, 0);
+    gfx2d::arc_to(straight, 10, 0, 20, 0, 5);
+    print("arc_to, collinear: ", straight.els.len, " ", straight.els[1]);
+    var back = gfx2d::Path {};
+    gfx2d::move_to(back, 0, 0);
+    gfx2d::arc_to(back, 10, 0, 5, 0, 5);
+    print("arc_to, doubling back: ", back.els.len, " ", back.els[1]);
+    var zero = gfx2d::Path {};
+    gfx2d::move_to(zero, 0, 0);
+    gfx2d::arc_to(zero, 10, 0, 10, 10, 0);
+    print("arc_to, zero radius: ", zero.els.len, " ", zero.els[1]);
+    var repeated = gfx2d::Path {};
+    gfx2d::move_to(repeated, 10, 0);
+    gfx2d::arc_to(repeated, 10, 0, 10, 10, 5);
+    print("arc_to, pen at the corner: ", repeated.els.len, " ", repeated.els[1]);
+    // After a close, from where the closed subpath began.
+    var reopened = gfx2d::Path {};
+    gfx2d::rect(reopened, 0, 0, 10, 10);
+    gfx2d::arc_to(reopened, 20, 0, 20, 20, 5);
+    let line_from_start = match reopened.els[6] {
+        Line l => length(l.p - float2 { 15, 0 }) < 0.001,
+        _ => false,
+    };
+    print("arc_to after close: ", reopened.els[5], ", then a line to (15, 0) ", line_from_start);
 
     // The fringe adds about half a pixel's worth along the outline; a
     // convex fill's, none.

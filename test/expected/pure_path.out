@@ -13,6 +13,16 @@ bow tie: ok
 star(): ok
 hexagon: ok
 rounded rect: ok
+arc_to corners: ok
+arc_to corners, counterclockwise: ok
+arc_to 45°, end: ok
+arc_to 45°, area: ok
+arc_to, no pen: 1 Move { vec2<f32> { 10.0, 20.0 } }
+arc_to, collinear: 2 Line { vec2<f32> { 10.0, 0.0 } }
+arc_to, doubling back: 2 Line { vec2<f32> { 10.0, 0.0 } }
+arc_to, zero radius: 2 Line { vec2<f32> { 10.0, 0.0 } }
+arc_to, pen at the corner: 2 Line { vec2<f32> { 10.0, 0.0 } }
+arc_to after close: Move { vec2<f32> { 0.0, 0.0 } }, then a line to (15, 0) true
 convex fringe: ok
 general fringe: ok
 fringe outward: convex true, holed true, even-odd true, star true
