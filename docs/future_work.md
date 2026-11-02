@@ -43,7 +43,8 @@ glyphs); they are spelled out here.
 
 ## Text
 
-4. **No glyph positions.** A text field needs each character's byte
+4. ~~**No glyph positions.**~~ Done (with each character's line and its
+   line's top as well). A text field needs each character's byte
    offset and x extent to place a caret, select and map a click to a
    character. `layout` (`text.goose`) has all of this in `placed_glyphs`
    but keeps it.

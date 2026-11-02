@@ -517,8 +517,9 @@ fn kern_of(f: Font, g1: i32, g2: i32) -> i32 {
 
 fn style_font(style: TextStyle) -> Font { if style.font.id != 0 { style.font } else { default_font() } }
 
-// Every glyph of s[from..to] on one line, from pen x 0: F(font, glyph, x)
-// for each, with x in pixels; the line's width.
+// Every glyph of s[from..to] on one line, from pen x 0: F(font, glyph, x,
+// byte) for each, with x in pixels and byte where its character starts in
+// s; the line's width.
 fn each_glyph<F>(s: const u8[:], from: i64, to: i64, style: TextStyle) -> f64 {
     let f = style_font(style);
     var x = 0.0;
@@ -527,12 +528,13 @@ fn each_glyph<F>(s: const u8[:], from: i64, to: i64, style: TextStyle) -> f64 {
     var k = 0.0;            // pixels per font unit of prev_font
     var i = from;
     while i < to {
+        let at = i;
         let cp, next = decode_utf8(s, i);
         i = next;
         let gf, g = resolve_glyph(f, cp);
         if gf != prev_font { k = style.size / metrics_of(gf).units_per_em; }
         if prev_glyph >= 0 && prev_font == gf { x += kern_of(gf, prev_glyph, g) * k; }
-        F(gf, g, x);
+        F(gf, g, x, at);
         x += glyph_advance(gf, g) * k + style.letter_spacing;
         prev_font = gf;
         prev_glyph = g;
@@ -543,7 +545,7 @@ fn each_glyph<F>(s: const u8[:], from: i64, to: i64, style: TextStyle) -> f64 {
 }
 
 fn line_width(s: const u8[:], from: i64, to: i64, style: TextStyle) -> f64 {
-    let w = each_glyph(s, from, to, style) { f, g, x => };
+    let w = each_glyph(s, from, to, style) { f, g, x, at => };
     w
 }
 
@@ -598,10 +600,10 @@ fn each_line<F>(s: const u8[:], style: TextStyle) {
 }
 
 // s laid out in `style`, once: its lines, each a run of placed glyphs
-// (from pen x 0) and a width, in the two arrays below until the next
-// layout.
-struct PlacedGlyph { font: Font, glyph: i32, x: f32 }
-struct LaidLine { first: i64, end: i64, width: f32 }
+// (from pen x 0, with the byte their character starts at), the bytes of s
+// it shows and a width, in the two arrays below until the next layout.
+struct PlacedGlyph { font: Font, glyph: i32, x: f32, byte: i64 }
+struct LaidLine { first: i64, end: i64, width: f32, from: i64, to: i64 }
 var placed_glyphs: PlacedGlyph[>..<] = [];
 var laid_lines: LaidLine[>..<] = [];
 fn layout(s: const u8[:], style: TextStyle) {
@@ -609,9 +611,32 @@ fn layout(s: const u8[:], style: TextStyle) {
     laid_lines.resize(0);
     each_line(s, style) { a, b =>
         let first = placed_glyphs.len;
-        let w = each_glyph(s, a, b, style) { gf, g, gx => placed_glyphs.push(PlacedGlyph { gf, g, gx as f32 }); };
-        laid_lines.push(LaidLine { first, placed_glyphs.len, w as f32 });
+        let w = each_glyph(s, a, b, style) { gf, g, gx, at =>
+            placed_glyphs.push(PlacedGlyph { gf, g, gx as f32, at });
+        };
+        laid_lines.push(LaidLine { first, placed_glyphs.len, w as f32, a, b });
     };
+}
+
+// Where text(x, y, …) puts a laid line's pen x 0: at x, about it or ending
+// at it; within the wrap box when there is one.
+fn line_left(x: f64, width: f64, style: TextStyle) -> f64 {
+    if style.align == ALIGN_LEFT { return x; }
+    let right = if style.wrap_width > 0.0 { x + style.wrap_width } else { x };
+    if style.align == ALIGN_CENTER { (x + right - width) * 0.5 } else { right - width }
+}
+// The first line's baseline for text(x, y, …) of `lines` lines.
+fn first_baseline(y: f64, lines: i64, style: TextStyle) -> f64 {
+    let f = style_font(style);
+    let lh = font_line_height(f, style.size) * style.line_spacing;
+    let ascent = font_ascent(f, style.size);
+    let height = lines * lh;
+    match style.baseline {
+        BASELINE_MIDDLE => y - height * 0.5 + ascent,
+        BASELINE_ALPHABETIC => y,
+        BASELINE_BOTTOM => y - height + ascent,
+        _ => y + ascent,
+    }
 }
 
 // How big s is drawn in `style`: the widest line's width, and the lines'
@@ -627,6 +652,56 @@ fn measure_text(s: const u8[:], size: f64) -> float2 {
     measure_text(s, TextStyle { size: size as f32 })
 }
 
+// Each character of s as text(x, y, s, style, …) draws it, alignment and
+// baseline applied, for placing a caret, selecting and hit testing: where
+// its character starts in s (`byte`), its line (`line`, from 0, and `y`,
+// the line's top), where its glyph's pen is (`x`), and the stretch of the
+// line it owns (`min_x` to `max_x`). The stretches of a line meet: they
+// part halfway between one glyph's advance and the next glyph's pen, so
+// kerning and letter spacing share out between neighbours. The first
+// starts at its pen, the last ends at its advance, so a line's run from
+// its left to its width. Newlines, and spaces a wrap broke a line at, are
+// not drawn and have none.
+struct GlyphPosition { byte: i64, line: i64, x: f32, y: f32, min_x: f32, max_x: f32 }
+
+fn glyph_positions(x: f64, y: f64, s: const u8[:], style: TextStyle) -> GlyphPosition[] {
+    layout(s, style);
+    var out: GlyphPosition[>..] = [];
+    let lh = font_line_height(style_font(style), style.size) * style.line_spacing;
+    let top = first_baseline(y, laid_lines.len, style) - font_ascent(style_font(style), style.size);
+    for l, li in laid_lines {
+        let left = line_left(x, l.width, style);
+        let line_y = (top + li * lh) as f32;
+        var min_x = left as f32;
+        for j in l.first..l.end {
+            let p = placed_glyphs[j];
+            let pen = left as f32 + p.x;
+            let k = style.size / metrics_of(p.font).units_per_em;
+            let advance_end = pen + (glyph_advance(p.font, p.glyph) * k) as f32;
+            let max_x = if j + 1 < l.end { (advance_end + left as f32 + placed_glyphs[j + 1].x) * 0.5 } else { advance_end };
+            out.push(GlyphPosition { p.byte, li, pen, line_y, min_x, max_x });
+            min_x = max_x;
+        }
+    }
+    out
+}
+
+// The caret nearest p in s drawn by text(x, y, s, style, …): the byte
+// offset in s it goes before, from 0 to s.len. The line is the one p is
+// across from (the first above them all, the last below), the caret
+// before the character whose stretch p is in the first half of, and after
+// it in the second half; past a line's ends, at its start or its end.
+fn byte_at(x: f64, y: f64, s: const u8[:], style: TextStyle, p: float2) -> i64 {
+    let ps = glyph_positions(x, y, s, style);       // one for each placed glyph, in order
+    let lh = font_line_height(style_font(style), style.size) * style.line_spacing;
+    let top = first_baseline(y, laid_lines.len, style) - font_ascent(style_font(style), style.size);
+    let l = laid_lines[clamp(floor((p.y - top) / lh) as i64, 0, laid_lines.len - 1)];
+    for q in ps[l.first..l.end] {
+        if p.x < (q.min_x + q.max_x) * 0.5 { return q.byte; }
+    }
+    l.to
+}
+
 // --- drawing ------------------------------------------------------------------------------
 
 // s at (x, y), the top left of its first line, `size` pixels, in the
@@ -640,15 +715,8 @@ fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
     guard drawing();
     let f = style_font(style);
     let lh = font_line_height(f, style.size) * style.line_spacing;
-    let ascent = font_ascent(f, style.size);
     layout(s, style);
-    let height = laid_lines.len * lh;
-    var baseline = match style.baseline {
-        BASELINE_MIDDLE => y - height * 0.5 + ascent,
-        BASELINE_ALPHABETIC => y,
-        BASELINE_BOTTOM => y - height + ascent,
-        _ => y + ascent,
-    };
+    var baseline = first_baseline(y, laid_lines.len, style);
     // On whole pixels where nothing turns the text or scales it unevenly
     // (the base scale is allowed), so its horizontal strokes stay sharp.
     let m = current_transform();
@@ -656,12 +724,7 @@ fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
     let k = (style.size / BASE_SIZE) as f32;
     let stroke = style.outline > 0.0;
     for l in laid_lines {
-        var left = x;
-        if style.align != ALIGN_LEFT {
-            // About x, or to it; within the wrap box when there is one.
-            let right = if style.wrap_width > 0.0 { x + style.wrap_width } else { x };
-            left = if style.align == ALIGN_CENTER { (x + right - l.width) * 0.5 } else { right - l.width };
-        }
+        let left = line_left(x, l.width, style);
         var line_y = baseline;
         if plain { line_y = (round(line_y * m.a + m.ty) - m.ty) / m.a; }
         for p in placed_glyphs[l.first..l.end] {

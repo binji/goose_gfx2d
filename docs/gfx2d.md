@@ -149,6 +149,8 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `text(x, y, s, size, c)`, `text(x, y, s, TextStyle, c)` | UTF-8 text, kerned, in the default font |
 | `struct TextStyle { font, size, align, baseline, line_spacing, letter_spacing, wrap_width, outline }` | `ALIGN_LEFT`, `CENTER`, `RIGHT` (about or ending at x, or within the wrap box when there is a `wrap_width`); `BASELINE_TOP`, `MIDDLE`, `ALPHABETIC`, `BOTTOM`; `outline > 0` draws the glyphs' outline |
 | `measure_text(s, size or style) -> float2` | width of the widest line, and the lines' height |
+| `glyph_positions(x, y, s, style) -> GlyphPosition[]`, `struct GlyphPosition { byte, line, x, y, min_x, max_x }` | each character as `text` draws it: its byte offset, line and line top, pen x, and the stretch of the line it owns (they meet, for hit testing) |
+| `byte_at(x, y, s, style, p) -> i64` | the caret nearest a point: the byte offset it goes before, 0 to `s.len` |
 | `load_font(path) -> Font, bool`, `font_from_memory(bytes, index)`, `release(font)` | TrueType or OpenType fonts |
 | `default_font()`, `set_default_font(f)`, `add_fallback(f, other)` | the built-in Inter (Latin), and chains of fonts for other characters |
 | `font_ascent`, `font_descent`, `font_line_height` | vertical metrics at a size |

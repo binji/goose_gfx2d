@@ -13,6 +13,15 @@ wrapped: 4 lines: ["the quick", "brown fox", "jumps over", "the lazy dog"]
 each fits: true; measured height 77.44 = 4 x 19.36
 long paragraph: 80 lines, each full and fitting true
 a word wider than the wrap: line lengths 1 20 1 
+positions of Hello: 5, bytes [0, 1, 2, 3, 4], stretches meet and end at the width true, line 0 at y 0.0
+UTF-8 bytes: [0, 1, 3, 6, 10]
+kerned: V's pen before A's width true, stretches end at AV's width true
+letter spacing: each pen moved 2 per character before true, stretches end at the width true
+aligned: right true, center true, in a wrap box true; alphabetic baseline: top 19.0 = 50 - 31.0
+two lines: 0@0:0.0 1@0:0.0 3@1:38.72 4@1:38.72
+wrapped, the second line's bytes: [10, 11, 12, 13, 14, 15, 16, 17, 18] (brown fox)
+byte_at: left 0, right 5, e's first half 1, its second 2, far above 5
+byte_at, two lines: the first's end 2, the second's start 3, far below and right 5; empty text 0; an empty line 3
 fallback: true, resolved in itself, true
 missing everywhere: .notdef of the first, true
 no file: false 0

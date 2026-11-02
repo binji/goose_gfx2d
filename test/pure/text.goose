@@ -91,6 +91,73 @@ fn main() {
     };
     print("a word wider than the wrap: line lengths ", long_word);
 
+    // Glyph positions: one for each character as drawn, with its byte, its
+    // pen, and a stretch of the line; the stretches meet, rise, and end at
+    // the line's width.
+    fn stretches_ok(ps: const gfx2d::GlyphPosition[:], left: f64, width: f64) -> bool {
+        if ps.len == 0 { return false; }
+        if r(ps[0].min_x) != r(left) || r(ps[0].min_x) != r(ps[0].x) { return false; }
+        for q, k in ps {
+            if q.max_x <= q.min_x { return false; }
+            if k + 1 < ps.len && (q.max_x != ps[k + 1].min_x || ps[k + 1].x <= q.x) { return false; }
+        }
+        r(ps[ps.len - 1].max_x) == r(left + width)
+    }
+    let big = gfx2d::TextStyle { size: 32 };
+    let hello = gfx2d::glyph_positions(0, 0, "Hello", big);
+    var bytes: i64[>..] = [];
+    for q in hello { bytes.push(q.byte); }
+    print("positions of Hello: ", hello.len, ", bytes ", bytes, ", stretches meet and end at the width ",
+          stretches_ok(hello, 0, one.x), ", line ", hello[4].line, " at y ", hello[4].y);
+    // Multi-byte characters: their first bytes.
+    bytes.resize(0);
+    for q in gfx2d::glyph_positions(0, 0, "aé—😀b", big) { bytes.push(q.byte); }
+    print("UTF-8 bytes: ", bytes);
+    // Kerning pulls V's pen back under A; letter spacing moves each pen by
+    // it once per character before.
+    let av_pos = gfx2d::glyph_positions(0, 0, "AV", big);
+    print("kerned: V's pen before A's width ", av_pos[1].x < a_alone, ", stretches end at AV's width ",
+          stretches_ok(av_pos, 0, av));
+    let spaced_pos = gfx2d::glyph_positions(0, 0, "Hello", gfx2d::TextStyle { size: 32, letter_spacing: 2 });
+    var moved = true;
+    for q, k in spaced_pos { if r(q.x - hello[k].x) != r(2.0 * k) { moved = false; } }
+    print("letter spacing: each pen moved 2 per character before ", moved, ", stretches end at the width ",
+          stretches_ok(spaced_pos, 0, spaced));
+    // Alignment and baseline as text draws them: right-aligned at x 200,
+    // centered about 100, centered in a wrap box; the alphabetic baseline
+    // at y 50 puts the line's top an ascent above it.
+    let right_pos = gfx2d::glyph_positions(200, 0, "Hello", gfx2d::TextStyle { size: 32, align: gfx2d::ALIGN_RIGHT });
+    let center_pos = gfx2d::glyph_positions(100, 0, "Hello", gfx2d::TextStyle { size: 32, align: gfx2d::ALIGN_CENTER });
+    let boxed = gfx2d::glyph_positions(10, 0, "Hello", gfx2d::TextStyle { size: 32, align: gfx2d::ALIGN_CENTER, wrap_width: 300 });
+    let alpha = gfx2d::glyph_positions(0, 50, "Hello", gfx2d::TextStyle { size: 32, baseline: gfx2d::BASELINE_ALPHABETIC });
+    print("aligned: right ", stretches_ok(right_pos, 200 - one.x, one.x), ", center ",
+          stretches_ok(center_pos, 100 - one.x / 2, one.x), ", in a wrap box ", stretches_ok(boxed, 160 - one.x / 2, one.x),
+          "; alphabetic baseline: top ", r(alpha[0].y), " = 50 - ", r(gfx2d::font_ascent(f, 32)));
+    // Lines: the newline and the spaces a wrap breaks at have no position.
+    var lines_of: u8[>..] = [];
+    for q in gfx2d::glyph_positions(0, 0, "ab\ncd", big) { lines_of.append(str(" ", q.byte, "@", q.line, ":", r(q.y))); }
+    print("two lines:", lines_of);
+    bytes.resize(0);
+    for q in gfx2d::glyph_positions(0, 0, text, style) { if q.line == 1 { bytes.push(q.byte); } }
+    print("wrapped, the second line's bytes: ", bytes, " (", text[bytes[0]..bytes[bytes.len - 1] + 1], ")");
+
+    // byte_at: the caret nearest a point, in "Hello" drawn at (10, 20) and
+    // "ab\ncd" below it. Before the text, 0; past it, its length; in the
+    // first half of e's stretch, before e (1); in the second, after it (2).
+    let e = gfx2d::glyph_positions(10, 20, "Hello", big)[1];
+    let mid_y = (20 + 19) as f32;
+    print("byte_at: left ", gfx2d::byte_at(10, 20, "Hello", big, float2 { 0, mid_y }),
+          ", right ", gfx2d::byte_at(10, 20, "Hello", big, float2 { 500, mid_y }),
+          ", e's first half ", gfx2d::byte_at(10, 20, "Hello", big, float2 { e.min_x + 1, mid_y }),
+          ", its second ", gfx2d::byte_at(10, 20, "Hello", big, float2 { e.max_x - 1, mid_y }),
+          ", far above ", gfx2d::byte_at(10, 20, "Hello", big, float2 { 500, -100 }));
+    let lh32 = gfx2d::font_line_height(f, 32) as f32;
+    print("byte_at, two lines: the first's end ", gfx2d::byte_at(0, 0, "ab\ncd", big, float2 { 500, 5 }),
+          ", the second's start ", gfx2d::byte_at(0, 0, "ab\ncd", big, float2 { -5, lh32 + 5 }),
+          ", far below and right ", gfx2d::byte_at(0, 0, "ab\ncd", big, float2 { 500, 1000 }),
+          "; empty text ", gfx2d::byte_at(0, 0, "", big, float2 { 50, 50 }),
+          "; an empty line ", gfx2d::byte_at(0, 0, "ab\n\ncd", big, float2 { 50, lh32 * 1.5 }));
+
     // Fallbacks: the same font as its own fallback is refused; a second
     // copy of it is a fallback, and its glyphs are found through it.
     let copy = gfx2d::font_from_memory(embed_file("../../third_party/fonts/Inter-Regular-subset.ttf"));
