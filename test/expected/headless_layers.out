@@ -10,7 +10,7 @@ a clip in a clip_path: ok
 a mesh clipped: ok
 after the block, none: ok
 text clipped: true
-overlap, without a layer 191,191,191,255; in a layer at half 128,128,128,255, alone 128,128,128,255
+overlap, without a layer 163,163,163,255; in a layer at 0.4 102,102,102,255, alone 102,102,102,255
 screen: true outside true
 multiply: true outside true
 difference: true

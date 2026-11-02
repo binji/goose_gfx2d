@@ -131,16 +131,17 @@ fn main() {
     draw(black) { gfx2d::image(tex, 0, 0, gfx2d::rgb(0x808080), gfx2d::FILTER_NEAREST); };
     print("tinted: ", at(3, 3), " of ", texel(3, 3));
     // With a Paint: its blend mode and opacity, and its gradient multiplying
-    // the image, whose own image it replaces.
+    // the image, whose own image it replaces. Opacities here and below are
+    // 0.4, not 0.5: 127.5 of 255 is a tie, which GPUs round either way.
     draw(gfx2d::BLUE) {
         gfx2d::image(tex, 0, 0, gfx2d::with_blend(gfx2d::solid(white), gfx2d::BLEND_ADD), gfx2d::FILTER_NEAREST);
-        gfx2d::image(tex, gfx2d::rect_of(10, 0, 4, 4), gfx2d::with_opacity(gfx2d::solid(white), 0.5),
+        gfx2d::image(tex, gfx2d::rect_of(10, 0, 4, 4), gfx2d::with_opacity(gfx2d::solid(white), 0.4),
                      gfx2d::FILTER_NEAREST);
         var g = gfx2d::linear(0, 0, W, 0, white, black);
         g.image = gfx2d::image_pattern(tex);        // replaced by the image drawn
         gfx2d::image(tex, gfx2d::rect_of(0, 10, W, 4), gfx2d::rect_of(3, 3, 1, 1), g, gfx2d::FILTER_NEAREST);
     };
-    print("paint: added ", at(3, 3), ", at half ", at(13, 3), ", gradient ",
+    print("paint: added ", at(3, 3), ", at 0.4 ", at(13, 3), ", gradient ",
           red_near(100, 11, 180 * (1 - 100.5 / W)), " blue ", px[(11 * W + 100) * 4 + 2]);
     draw(black) {
         gfx2d::rect(0, 0, 16, 16, gfx2d::paint(gfx2d::image_pattern(tex, gfx2d::IDENTITY,
@@ -195,15 +196,15 @@ fn main() {
     // Blend modes.
     draw(gfx2d::BLUE) {
         gfx2d::rect(0, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::RED), gfx2d::BLEND_ADD));
-        gfx2d::rect(8, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::rgba(0xFF0000, 0.5)),
+        gfx2d::rect(8, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::rgba(0xFF0000, 0.4)),
                                                   gfx2d::BLEND_ADD));
         gfx2d::rect(16, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::rgb(0x808080)),
                                                    gfx2d::BLEND_MULTIPLY));
-        gfx2d::rect(24, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::rgba(0xFF0000, 0.5)),
+        gfx2d::rect(24, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::rgba(0xFF0000, 0.4)),
                                                    gfx2d::BLEND_REPLACE));
-        gfx2d::rect(32, 0, 8, 8, gfx2d::with_opacity(gfx2d::solid(gfx2d::RED), 0.5));
+        gfx2d::rect(32, 0, 8, 8, gfx2d::with_opacity(gfx2d::solid(gfx2d::RED), 0.4));
     };
-    print("add: ", at(4, 4), "; half add: ", at(12, 4), "; multiply: ", at(20, 4), "; replace: ",
+    print("add: ", at(4, 4), "; add at 0.4: ", at(12, 4), "; multiply: ", at(20, 4), "; replace: ",
           at(28, 4), "; opacity: ", at(36, 4));
 
     // Sharing: one paint for many shapes, one ramp for one gradient's
@@ -235,7 +236,7 @@ fn main() {
         let a = gfx2d::radial(0, 0, 10, white, black);
         let b = gfx2d::linear(0, 0, 4, 0, white, black);
         for i in 100 { gfx2d::circle(i, i, 3, if i % 2 == 0 { a } else { b }); }
-        for i in 10 { gfx2d::rect(i * 4, 100, 4, 4, gfx2d::with_opacity(gfx2d::solid(white), 0.5)); }
+        for i in 10 { gfx2d::rect(i * 4, 100, 4, 4, gfx2d::with_opacity(gfx2d::solid(white), 0.4)); }
         gfx2d::polygon([float2 { 50, 100 }, float2 { 60, 100 }, float2 { 60, 110 }], gfx2d::with_opacity(gfx2d::solid(white), 0.25));
     };
     s = gfx2d::stats();

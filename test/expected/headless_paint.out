@@ -9,15 +9,15 @@ image: true; around it 0,0,0,255 0,0,0,255
 scaled: true
 part: true; flipped: true
 tinted: 90,90,100,255 of 180,180,200,255
-paint: added 180,180,255,255, at half 90,90,227,255, gradient true blue 43
+paint: added 180,180,255,255, at 0.4 72,72,233,255, gradient true blue 43
 repeat: true; decal: true 0,0,0,255; mirror: true
 gradient x image: true true
 nine-slice: 255,0,0,255 255,0,0,255 0,255,0,255 0,255,0,255 255,0,0,255 255,0,0,255 0,0,0,255
 nine-slice seams: 0
-add: 255,0,255,255; half add: 128,0,255,255; multiply: 0,0,128,255; replace: 128,0,0,128; opacity: 128,0,128,255
+add: 255,0,255,255; add at 0.4: 102,0,255,255; multiply: 0,0,128,255; replace: 102,0,0,102; opacity: 102,0,153,255
 shared: 105 instances, 4 paints, 1 ramps, 1 draw
 the next frame: 0 ramps baked, the same pixels from the kept one true
-by turns: 2 paints for two taking turns and solids at an opacity, which draw 128,128,128,255 and 64,64,64,255
+by turns: 2 paints for two taking turns and solids at an opacity, which draw 102,102,102,255 and 64,64,64,255
 full: 4 ramps, the fifth its middle color 80,80,80,255 80,80,80,255, full true
 after: 1 ramp baked, the fifth a gradient true, full false
 batches: 5 draws for a texture, another, the first again, another filter and a blend

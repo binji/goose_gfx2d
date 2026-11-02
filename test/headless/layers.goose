@@ -96,17 +96,18 @@ fn main() {
     };
     print("text clipped: ", text_in);
 
-    // Group opacity: two overlapping rects at half opacity as one layer are
-    // half white where they overlap, not three quarters.
+    // Group opacity: two overlapping rects at 0.4 opacity as one layer are
+    // 0.4 white where they overlap, not 0.64. (Not 0.5: 127.5 of 255 is a
+    // tie, which GPUs round either way.)
     draw(gfx2d::BLACK) {
-        gfx2d::rect(0, 0, 40, 20, gfx2d::rgba(0xFFFFFF, 0.5));
-        gfx2d::rect(20, 0, 40, 20, gfx2d::rgba(0xFFFFFF, 0.5));
-        gfx2d::layer(0.5) {
+        gfx2d::rect(0, 0, 40, 20, gfx2d::rgba(0xFFFFFF, 0.4));
+        gfx2d::rect(20, 0, 40, 20, gfx2d::rgba(0xFFFFFF, 0.4));
+        gfx2d::layer(0.4) {
             gfx2d::rect(0, 40, 40, 20, white);
             gfx2d::rect(20, 40, 40, 20, white);
         };
     };
-    print("overlap, without a layer ", at(30, 10), "; in a layer at half ", at(30, 50), ", alone ", at(10, 50));
+    print("overlap, without a layer ", at(30, 10), "; in a layer at 0.4 ", at(30, 50), ", alone ", at(10, 50));
 
     // Blend modes, over a gray of 128.
     fn blended(mode: i64, c: gfx2d::Color) {
