@@ -60,6 +60,9 @@ let FLAG_HARD_RIGHT: u32 = 8;
 let FLAG_HARD_BOTTOM: u32 = 16;
 // No antialiasing: a pixel is covered or not, by its center (antialias()).
 let FLAG_ALIASED: u32 = 32;
+// A glyph's atlas texels are coverage, drawn one to a pixel (text.goose's
+// small text), not a distance field.
+let FLAG_COVERAGE: u32 = 64;
 
 // One shape, as the shaders read it from a storage buffer: std430 lays
 // these fields out with no padding, 112 bytes.

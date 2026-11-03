@@ -152,12 +152,64 @@ fn main() {
     };
     print("turned: taller than wide ", tb.w - tb.y > (tb.z - tb.x) * 2);
 
-    // A glyph is rasterized once, whatever size it is drawn at.
+    // A glyph is rasterized once, whatever size it is drawn at, from the
+    // smallest drawn from its distance field up.
     let before = gfx2d::glyph_count;
     gfx2d::draw_into(target, gfx2d::WHITE) {
-        for k in 1..9 { gfx2d::text(0, 0, "QQQQ", k * 6, black); }
+        for k in 3..9 { gfx2d::text(0, 0, "QQQQ", k * 6, black); }
     };
-    print("one Q in the atlas for 32 drawn: ", gfx2d::glyph_count - before);
+    print("one Q in the atlas for 24 drawn: ", gfx2d::glyph_count - before);
+    // Smaller, once for each size in pixels: at 24 scaled by half, the same
+    // glyph as at 12; turned, the distance field's again.
+    let small_before = gfx2d::glyph_count;
+    gfx2d::draw_into(target, gfx2d::WHITE) {
+        gfx2d::text(0, 0, "QQ", 10, black);
+        gfx2d::text(0, 20, "QQ", 12, black);
+        gfx2d::scale(0.5) { gfx2d::text(0, 80, "QQ", 24, black); };
+        gfx2d::translate(100, 50) { gfx2d::rotate(0.5) { gfx2d::text(0, 0, "QQ", 12, black); }; };
+    };
+    print("small Qs: ", gfx2d::glyph_count - small_before, " more, for 10 px and 12 px");
+
+    // Small text is drawn from glyphs rasterized at its size: pixel for
+    // pixel what stb_truetype rasterizes at 12 px, each glyph at its pen
+    // rounded to a whole pixel, on the baseline rounded to one.
+    let s12 = "Hello, small world!";
+    let st12 = gfx2d::TextStyle { size: 12 };
+    gfx2d::draw_into(target, gfx2d::WHITE) { gfx2d::text(10.3, 20.6, s12, st12, black); };
+    px = gfx::read_pixels(target);
+    var white: f64[>..] = [];
+    white.resize(W * H, 1.0);
+    gfx2d::layout(s12, st12);
+    let base12 = round(gfx2d::first_baseline(20.6, 1, st12));
+    var bitmap: u8[>..] = [];
+    bitmap.resize(64 * 64, 0);
+    var glyphs12 = 0;
+    for p in gfx2d::placed_glyphs {
+        var info = gfx2d::GlyphBitmap { 0, 0, 0, 0 };
+        let scale = (12.0 / gfx2d::metrics_of(p.font).units_per_em) as f32;
+        if !gfx2d::glyph_coverage(p.font, p.glyph, scale, bitmap, info) || info.w == 0 { continue; }
+        glyphs12++;
+        let ox = round(10.3 + p.x) as i64 + info.xoff;
+        let oy = base12 as i64 + info.yoff;
+        for r in info.h {
+            for c in info.w {
+                let i = (oy + r) * W + ox + c;
+                white[i] *= 1.0 - bitmap[r * info.w + c] / 255.0;
+            }
+        }
+    }
+    var off = 0;
+    var inked = 0;
+    for i in W * H {
+        let want = white[i] * 255.0;
+        if want < 250 { inked++; }
+        for ch in 3 {
+            let diff = abs(px[i * 4 + ch] - want);
+            if diff > 1.0 { off++; }
+        }
+    }
+    print("12 px as stb rasterizes it: ", glyphs12, " glyphs, ", inked > 200, " inked, ", off,
+          " channels more than 1 off");
     // Spaces take room but draw nothing.
     let sb, sn = ink() { gfx2d::text(10, 10, "    ", 32, black); };
     print("spaces: ", sn, " pixels of ink");

@@ -248,3 +248,27 @@ uint8_t gs_gfx2d_glyph_sdf(gs_gfx2d_font f, int32_t glyph, float scale, int32_t 
     free(vs);
     return ok;
 }
+
+/* The glyph's antialiased coverage at `scale` pixels per font unit, as
+   stb_truetype rasterizes it with its origin on a whole pixel: w x h bytes,
+   255 covered, for text drawn small enough that a distance field rasterized
+   at a larger size would blur it. Too small a buffer: the size is in info,
+   and nothing is written. */
+uint8_t gs_gfx2d_glyph_coverage(gs_gfx2d_font f, int32_t glyph, float scale,
+                                gs_gfx2d_out_bytes out, gs_gfx2d_glyph_bitmap *info) {
+    memset(info, 0, sizeof *info);
+    font_slot *s = font_get(f);
+    if (!s) return 0;
+    int x0, y0, x1, y1;
+    stbtt_GetGlyphBitmapBox(&s->info, glyph, scale, scale, &x0, &y0, &x1, &y1);
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0) return 1;     /* nothing to draw, as for a space */
+    info->w = w;
+    info->h = h;
+    info->xoff = x0;
+    info->yoff = y0;
+    if ((int64_t)w * h > out.len) return 0;
+    memset(out.data, 0, (size_t)w * h);
+    stbtt_MakeGlyphBitmap(&s->info, out.data, w, h, w, scale, scale, glyph);
+    return 1;
+}

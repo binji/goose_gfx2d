@@ -16,7 +16,8 @@
 //                 blur's sigma, radii.x the corner radius
 //   KIND_GLYPH    a glyph of the atlas: geom.xy half its size; radii its
 //                 place in the atlas, x, y, w, h, in the atlas's pixels,
-//                 which local space is in
+//                 which local space is in; its texels a distance field,
+//                 or with FLAG_COVERAGE coverage, a texel to a pixel
 //
 // geom.z is a stroke's width, with FLAG_STROKE: the outline of the shape,
 // centered on its edge, rather than the shape.
@@ -54,3 +55,4 @@ const uint FLAG_HARD_TOP = 4u;
 const uint FLAG_HARD_RIGHT = 8u;
 const uint FLAG_HARD_BOTTOM = 16u;
 const uint FLAG_ALIASED = 32u;
+const uint FLAG_COVERAGE = 64u;

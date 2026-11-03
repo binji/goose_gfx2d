@@ -174,7 +174,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `pixel_canvas(w, h, clear) { … }` | draw at w × h, then scale up by a whole number into the target, centered |
 | `pixel_canvas_fit(w, h) -> Affine`, `to_canvas(p, w, h)` | where the canvas lands, and the mouse in its pixels |
 
-Text a few pixels high, drawn hard-edged from a distance field, isn't
+Text a few pixels high, drawn hard-edged (its coverage cut at half), isn't
 legible. Draw a HUD at the window's resolution outside the canvas, or use
 a bitmap font from a sprite sheet.
 
@@ -192,7 +192,7 @@ a bitmap font from a sprite sheet.
 
 ```
 Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes) ──► gfx (SDL_GPU)
-                     └─► src/text (C: stb_truetype, glyph distance fields)
+                     └─► src/text (C: stb_truetype, glyph distance fields and coverage)
 ```
 
 * **The modules:**
@@ -203,14 +203,15 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
   * `paint.goose`, `path.goose`, `color.goose` and `transform.goose` are
     plain Goose and don't touch the GPU, so their tests need neither a
     GPU nor C.
-* **The C layer** (`src/text/`) is nine functions over stb_truetype,
+* **The C layer** (`src/text/`) is ten functions over stb_truetype,
   listed in `text_api.h`:
   * loading fonts, metrics, glyph lookup and kerning (each glyph's,
     pair's and character's answer is kept on the Goose side, so laying
     out text calls into C only for what it has not seen),
   * rasterizing a glyph's distance field. It renders coverage with
     stb's scanline rasterizer, then runs a linear-time Euclidean distance
-    transform (as TinySDF does).
+    transform (as TinySDF does),
+  * and rasterizing a glyph's coverage alone, for small text.
 
   stb is compiled in `static`, so it doesn't clash with Nuklear's copy in
   `ui`. `test/api_check.py` checks the header against `text.goose`. The
@@ -274,6 +275,11 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
     next.
   * A glyph is drawn as a shape instance whose distance comes from the
     atlas.
+  * Text under 16 px, where the transform is a translation and a uniform
+    scale, is drawn from glyphs rasterized as coverage at its size in
+    pixels instead, one per size in the same atlas, a texel to a pixel at
+    pens rounded to whole pixels. A distance field from 48 px blurs text
+    that small.
   * The built-in font is a 48 KB Latin subset of Inter 4.1 (OFL 1.1), in
     `third_party/fonts/` with the script that made it.
 

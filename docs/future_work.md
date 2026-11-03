@@ -78,7 +78,7 @@ glyphs); they are spelled out here.
    baseline and finding every lit pixel inside the bounds, and the bounds
    no more than a glyph's side bearing larger than the lit pixels.
 
-7. **Small text is soft.** Distance-field glyphs rasterized at a 48 px em
+7. ~~**Small text is soft.**~~ Done. Distance-field glyphs rasterized at a 48 px em
    are blurrier than glyphs rasterized at their size, below about 16 px.
    *Change:* when the text's transform is axis-aligned and the size in
    pixels is under a threshold, rasterize coverage glyphs at that size

@@ -10,8 +10,9 @@
 
    The layer is stb_truetype and nothing else: it loads fonts from bytes,
    answers questions about them in font units, and rasterizes one glyph's
-   signed distance field into a buffer of the caller's. Packing glyphs into
-   an atlas, laying out text and drawing it are text.goose's, through gfx.
+   signed distance field, or its coverage, into a buffer of the caller's.
+   Packing glyphs into an atlas, laying out text and drawing it are
+   text.goose's, through gfx.
 
    A font is a handle: a slot index in the low 20 bits and a generation
    above it, so a released handle is an error, not a crash; 0 is none. */
@@ -67,7 +68,9 @@ typedef struct {
     X(int32_t, gs_gfx2d_font_kern, (gs_gfx2d_font f, int32_t glyph1, int32_t glyph2))         \
     X(uint8_t, gs_gfx2d_glyph_sdf, (gs_gfx2d_font f, int32_t glyph, float scale,              \
                                     int32_t padding, uint8_t on_edge, float dist_scale,       \
-                                    gs_gfx2d_out_bytes out, gs_gfx2d_glyph_bitmap *info))
+                                    gs_gfx2d_out_bytes out, gs_gfx2d_glyph_bitmap *info)) \
+    X(uint8_t, gs_gfx2d_glyph_coverage, (gs_gfx2d_font f, int32_t glyph, float scale,         \
+                                         gs_gfx2d_out_bytes out, gs_gfx2d_glyph_bitmap *info))
 
 #define GS_GFX2D_TEXT_DECLARE(ret, name, args) ret name args;
 GS_GFX2D_TEXT_API(GS_GFX2D_TEXT_DECLARE)

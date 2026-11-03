@@ -63,6 +63,14 @@ void main() {
         d = sd_arc(p, sc, v_geom.x, v_geom.w);
     } else if (v_kind == KIND_SHADOW) {
         d = 0.0;
+    } else if (v_kind == KIND_GLYPH && (v_flags & FLAG_COVERAGE) != 0u) {
+        // Coverage, the texel under the pixel's center (the quad is on
+        // whole pixels, a texel to a pixel), none outside the glyph's own:
+        // as a distance, the one that gives that coverage below.
+        vec2 t = floor(p + v_geom.xy);
+        float value = all(greaterThanEqual(t, vec2(0.0))) && all(lessThan(t, v_radii.zw))
+            ? texelFetch(glyphs, ivec2(v_radii.xy + t), 0).r : 0.0;
+        d = (0.5 - value) * px;
     } else if (v_kind == KIND_GLYPH) {
         // Kept to the glyph's own texels: the quad reaches past them, by
         // more atlas pixels the smaller the text.

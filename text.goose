@@ -13,6 +13,12 @@
 // and turns smoothly, takes any Paint (gradients, images, blend modes), and
 // an outline is the same glyph drawn as a stroke of its distance field.
 //
+// Small text is the exception: below SMALL_TEXT_SIZE pixels, where nothing
+// turns it or scales it unevenly, a distance field rasterized at BASE_SIZE
+// is blurrier than the glyph rasterized at its size, so each glyph is
+// rasterized at its size as coverage, into the same atlas, and drawn texel
+// for pixel at a whole-pixel pen.
+//
 // The fonts are TrueType or OpenType; the C layer under src/text/
 // (stb_truetype, text_api.h) loads them and rasterizes glyphs, and
 // everything else is here. The built-in font is a Latin subset of Inter
@@ -54,6 +60,8 @@ extern fn kern(f: Font, glyph1: i32, glyph2: i32) -> i32 = "gs_gfx2d_font_kern";
 extern fn glyph_sdf(f: Font, glyph: i32, scale: f32, padding: i32,
                     on_edge: u8, dist_scale: f32, out: u8[:],
                     info: GlyphBitmap&) -> bool = "gs_gfx2d_glyph_sdf";
+extern fn glyph_coverage(f: Font, glyph: i32, scale: f32, out: u8[:],
+                         info: GlyphBitmap&) -> bool = "gs_gfx2d_glyph_coverage";
 
 // --- fonts -------------------------------------------------------------------------------
 
@@ -165,6 +173,11 @@ let GLYPH_PAD = 6;
 let GLYPH_ON_EDGE: u8 = 128;
 let GLYPH_DIST_SCALE: f32 = 128.0 / 6.0;     // atlas value per pixel of distance
 let ATLAS_W = 1024;
+// Text smaller than this, in pixels, is drawn from coverage glyphs
+// rasterized at its size (when its transform allows: text()).
+let SMALL_TEXT_SIZE = 16.0;
+// A coverage glyph's size is kept in steps of 1/SIZE_STEPS pixel.
+let SIZE_STEPS = 64.0;
 // How tall the atlas may grow; a variable so a test can fill it.
 var atlas_max_h = 4096;
 
@@ -172,7 +185,9 @@ var atlas_max_h = 4096;
 // where in the atlas, and where its bitmap goes from the pen at
 // BASE_SIZE. Placed with w == 0: nothing to draw (a space). A slot is made
 // the first time the glyph is measured, and placed the first time it is
-// drawn.
+// drawn. A coverage glyph of small text has a slot of its own for each
+// size, its key's `size` (glyph_key), its bitmap's place from the pen in
+// pixels at that size.
 struct GlyphSlot { key: u64, x: i32, y: i32, w: i32, h: i32, xoff: f32, yoff: f32,
                    advance: i32 = 0, placed: bool = false }
 
@@ -196,7 +211,11 @@ var sdf_scratch: u8[>..<] = [];
 var atlas_full = false;
 var warned_full = false;
 
-fn glyph_key(f: Font, glyph: i32) -> u64 { ((f.id as u64) << 32) | (glyph as u32 as u64) + 1 }
+// The font, the size in SIZE_STEPS (0 for the distance field) and the
+// glyph (a TrueType glyph index is 16 bits).
+fn glyph_key(f: Font, glyph: i32, size: u64 = 0) -> u64 {
+    (((f.id as u64) << 32) | (size << 16) | ((glyph as u32 as u64) & 0xFFFF)) + 1
+}
 
 fn slot_hash(key: u64, n: i64) -> i64 { (((key * 0x9E3779B97F4A7C15) >> 32) as i64) & (n - 1) }
 
@@ -280,12 +299,10 @@ fn pack(w: i64, h: i64) -> i64, i64, bool {
     return x, y, true;
 }
 
-// Glyph `glyph` of font f in the atlas, rasterized the first time; with
-// nothing to draw (w 0) if the atlas is full, until it starts over at the
-// next frame.
-// The index of the glyph's slot, made with its advance if it has none.
-fn slot_index(f: Font, glyph: i32) -> i64 {
-    let key = glyph_key(f, glyph);
+// The index of the glyph's slot (of a coverage glyph `size` steps big),
+// made with its advance if it has none.
+fn slot_index(f: Font, glyph: i32, size: u64 = 0) -> i64 {
+    let key = glyph_key(f, glyph, size);
     let found = find_slot(key);
     if found >= 0 { return found; }
     insert_slot(GlyphSlot { key, 0, 0, 0, 0, 0.0, 0.0, advance_of(f, glyph), false });
@@ -299,21 +316,34 @@ fn glyph_advance(f: Font, glyph: i32) -> i32 {
     glyph_slots[at].advance
 }
 
-fn glyph_slot(f: Font, glyph: i32) -> GlyphSlot {
-    let at = slot_index(f, glyph);
+// The glyph's distance field at BASE_SIZE (size 0), or its coverage at
+// `size` steps, in sdf_scratch, grown to fit it.
+fn rasterize(f: Font, glyph: i32, size: u64, info: GlyphBitmap&) -> bool {
+    let em = metrics_of(f).units_per_em as f32;
+    if sdf_scratch.len < 256 * 256 { sdf_scratch.resize(256 * 256, 0); }
+    for attempt in 2 {
+        let ok = if size == 0 {
+            glyph_sdf(f, glyph, BASE_SIZE / em, GLYPH_PAD, GLYPH_ON_EDGE, GLYPH_DIST_SCALE, sdf_scratch, info)
+        } else {
+            glyph_coverage(f, glyph, (size as f32) / (SIZE_STEPS as f32) / em, sdf_scratch, info)
+        };
+        if ok || info.w * info.h <= sdf_scratch.len { return ok; }
+        sdf_scratch.resize(info.w * info.h, 0);
+    }
+    false
+}
+
+// Glyph `glyph` of font f in the atlas (its distance field, or its coverage
+// at `size` steps), rasterized the first time; with nothing to draw (w 0)
+// if the atlas is full, until it starts over at the next frame.
+fn glyph_slot(f: Font, glyph: i32, size: u64 = 0) -> GlyphSlot {
+    let at = slot_index(f, glyph, size);
     if glyph_slots[at].placed { return glyph_slots[at]; }
     let key = glyph_slots[at].key;
     let advance = glyph_slots[at].advance;
     if atlas_full { return GlyphSlot { key, 0, 0, 0, 0, 0.0, 0.0, advance, false }; }
-    let m = metrics_of(f);
-    let scale = BASE_SIZE / m.units_per_em;
     var info = GlyphBitmap { 0, 0, 0, 0 };
-    if sdf_scratch.len < 256 * 256 { sdf_scratch.resize(256 * 256, 0); }
-    var ok = glyph_sdf(f, glyph, scale, GLYPH_PAD, GLYPH_ON_EDGE, GLYPH_DIST_SCALE, sdf_scratch, info);
-    if !ok && info.w * info.h > sdf_scratch.len {
-        sdf_scratch.resize(info.w * info.h, 0);
-        ok = glyph_sdf(f, glyph, scale, GLYPH_PAD, GLYPH_ON_EDGE, GLYPH_DIST_SCALE, sdf_scratch, info);
-    }
+    let ok = rasterize(f, glyph, size, info);
     var s = GlyphSlot { key, 0, 0, 0, 0, info.xoff, info.yoff, advance, true };
     if ok && info.w > 0 && info.h > 0 {
         let x, y, room = pack(info.w, info.h);
@@ -761,10 +791,34 @@ fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
     let plain = m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0;
     let k = (style.size / BASE_SIZE) as f32;
     let stroke = style.outline > 0.0;
+    // Small, so drawn from coverage glyphs rasterized at its size in pixels.
+    let pixels = style.size * m.a;
+    let small = plain && !stroke && pixels < SMALL_TEXT_SIZE;
+    let size_steps = if small { max(round(pixels * SIZE_STEPS), 1.0) as u64 } else { 0 };
     for l in laid_lines {
         let left = line_left(x, l.width, style);
         var line_y = baseline;
         if plain { line_y = (round(line_y * m.a + m.ty) - m.ty) / m.a; }
+        if small {
+            // Each glyph's bitmap texel for pixel, its pen on the nearest
+            // whole pixel, the quad placed in pixels and taken back to the
+            // space the text is drawn in.
+            let base_px = round(line_y * m.a + m.ty);
+            for p in placed_glyphs[l.first..l.end] {
+                let slot = glyph_slot(p.font, p.glyph, size_steps);
+                if slot.w > 0 {
+                    let hw = slot.w * 0.5;
+                    let hh = slot.h * 0.5;
+                    let cx = round((left + p.x) * m.a + m.tx) + slot.xoff + hw;
+                    let cy = base_px + slot.yoff + hh;
+                    let local = mul(translation((cx - m.tx) / m.a, (cy - m.ty) / m.a), scaling(1.0 / m.a));
+                    add(KIND_GLYPH, FLAG_COVERAGE, local, geom(hw, hh, 0.0, 0.0),
+                        geom(slot.x, slot.y, slot.w, slot.h), c);
+                }
+            }
+            baseline += lh;
+            continue;
+        }
         for p in placed_glyphs[l.first..l.end] {
             let slot = glyph_slot(p.font, p.glyph);
             if slot.w > 0 {

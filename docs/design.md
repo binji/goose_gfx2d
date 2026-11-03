@@ -545,8 +545,21 @@ width, which avoids the flicker that sub-pixel strokes cause.
     limited by the spread: about 6 px × size / 48.
   * Under a translation-only transform, the baseline is snapped to whole
     pixels.
-  * Text under about 12 px is readable but soft. A hinted-bitmap mode for
-    small sizes is follow-up work.
+  * Small text is rasterized at its size. A distance field rasterized at
+    48 px and drawn under about 16 px is softer than the glyph rasterized
+    at that size. So when the transform is a translation and a uniform
+    positive scale and the size in pixels is under `SMALL_TEXT_SIZE` (16),
+    `text` asks the C layer for the glyph's coverage at that size (stb's
+    rasterizer, the step before the distance transform), packs it into
+    the same atlas under a key that includes the size in 1/64 px, and
+    draws it as a `KIND_GLYPH` instance with `FLAG_COVERAGE`: a quad on
+    whole pixels whose texels are read one to a pixel (`texelFetch`) as
+    coverage. Each glyph's pen is rounded to a whole pixel, as the
+    baseline already is, so spacing is off by up to half a pixel per
+    glyph, never accumulated. It is still a shape instance, so paints,
+    clips and blend modes work as for any text. Outlines, and text
+    turned or scaled unevenly, keep the distance field. There is no
+    hinting: stems land where the outline puts them.
 * **Drawing and measuring:** `text(x, y, str, size, paint)`,
   `text(x, y, str, TextStyle, paint)`, `measure_text(str, size | style) -> float2`,
   `font_ascent`, `font_descent` and `font_line_height`.
