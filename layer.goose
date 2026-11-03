@@ -90,7 +90,11 @@ fn clip_path<F>(p: const Path&, rule: i64 = NONZERO) {
     let back = passes[state.pass];
     let mask = pooled(state.width, state.height, gfx::R8, 1);
     open_pass(mask, gfx::Texture { 0 }, 1, true);
+    // The mask is not drawn on the target: a layer around the clip notes
+    // what the block draws inside it, not the mask.
+    layer_bounds.push(Bounds { .. });
     fill(p, WHITE, rule);
+    layer_bounds.pop();
     open_pass(back.target, back.resolve, back.samples, false);
     state.clip = add_clip(ClipGPU { kind: CLIP_MASK, parent: 0,
                                     geom: float4 { state.width, state.height, 0.0, 0.0 }, .. }, mask);

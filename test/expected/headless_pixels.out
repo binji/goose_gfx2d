@@ -8,3 +8,4 @@ each canvas pixel a 3x3 block: true
 camera: 255,255,255,255 0,0,0,255 255,255,255,255 0,0,0,255
 mouse_local: vec2<f32> { 20.0, 20.0 }
 scale 2: 0,0,0,255 255,255,255,255 255,255,255,255 0,0,0,255; to_local vec2<f32> { 15.0, 20.0 }; the transform 2.0x; kept 2.0
+camera at scale 2: origin at vec2<f32> { 64.0, 64.0 } 255,255,255,255 0,0,0,255; reset_transform 2.0x

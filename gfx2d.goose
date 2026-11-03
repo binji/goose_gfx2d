@@ -313,11 +313,12 @@ struct FrameState {
     width: i64,
     height: i64,
     transform: Affine,
+    base: f64,              // the base scale the transform starts from: pixels a unit (1 in a pixel canvas)
     pass: i64,              // the draw pass draws go into now
     clip: u32,              // the clip they are under; 0: none
     aliased: bool,          // antialiasing off
 }
-var state = FrameState { transform: IDENTITY, .. };
+var state = FrameState { transform: IDENTITY, base: 1.0, .. };
 
 // The base scale: pixels per unit of the frame's coordinates, under every
 // transform block, so that a program on a high-density display draws in
@@ -402,7 +403,8 @@ fn begin_into(target: gfx::Texture, clear: bool, clear_color: Color, samples: i6
     begin_ramp_frame();
     let info = gfx::texture_info(target);
     state = FrameState { drawing: true, target: target, width: info.width, height: info.height,
-                         transform: scaling(frame_scale), pass: 0, clip: 0, aliased: false };
+                         transform: scaling(frame_scale), base: frame_scale, pass: 0, clip: 0,
+                         aliased: false };
     for &t in pool { t.used = false; }
     passes.resize(0);
     composites.resize(0);
@@ -674,7 +676,6 @@ fn flush_batches() {
         // A draw pass with nothing to draw that clears nothing is no pass.
         if p.kind == PASS_DRAW && p.end_batch == p.first_batch && !p.clear { continue; }
         run++;
-        last_stats.passes = run;
         var desc = gfx::PassDesc { clear_color: p.clear, color_value: p.clear_color, .. };
         desc.color[0] = p.target;
         desc.resolve[0] = p.resolve;
@@ -747,6 +748,7 @@ fn flush_batches() {
         }
         gfx::end_pass();
     }
+    last_stats.passes = run;
 }
 
 // The row of the ramp atlas holding g's ramp, added if no gradient so far
@@ -1024,7 +1026,9 @@ fn batch(kind: i64, first: i64, count: i64, k: PaintKey) {
 
 fn current_transform() -> Affine { state.transform }
 fn set_transform(m: Affine) { state.transform = m; }
-fn reset_transform() { state.transform = IDENTITY; }
+// Back to what the frame started from: the base scale (set_scale), or the
+// identity in a pixel canvas.
+fn reset_transform() { state.transform = scaling(state.base); }
 // m applied before the current transform: what follows is drawn in m's space.
 fn transform(m: Affine) { state.transform = mul(state.transform, m); }
 fn translate(x: f64, y: f64) { transform(translation(x, y)); }
@@ -1074,8 +1078,10 @@ fn to_pixels(p: float2) -> float2 { apply(state.transform, p) }
 fn mouse_local() -> float2 { to_local(gfx::mouse_pos()) }
 
 // The block drawn under the camera: the world as it shows in the target.
+// The viewport is the target in the frame's units: its pixels over the
+// base scale, since the camera's transform goes under it.
 fn camera<F>(cam: Camera2D) {
-    transform(camera_transform(cam, rect_of(0, 0, state.width, state.height))) { F(); };
+    transform(camera_transform(cam, rect_of(0, 0, state.width / state.base, state.height / state.base))) { F(); };
 }
 
 // --- antialiasing and pixel art -----------------------------------------------------------
@@ -1121,13 +1127,19 @@ fn pixel_canvas<F>(w: i64, h: i64, clear: Color) {
     state.width = w;
     state.height = h;
     state.transform = IDENTITY;
+    state.base = 1.0;
     state.clip = 0;
     state.aliased = true;
     open_pass(canvas, gfx::Texture { 0 }, 1, true, premultiplied(clear));
+    // What the block draws is in the canvas's pixels, not the target's: it
+    // is noted for a layer around the canvas when the canvas is drawn.
+    layer_bounds.push(Bounds { .. });
     F();
+    layer_bounds.pop();
     close_pass();
     state.width = outer.width;
     state.height = outer.height;
+    state.base = outer.base;
     state.clip = outer.clip;
     state.aliased = outer.aliased;
     open_pass(back.target, back.resolve, back.samples, false);

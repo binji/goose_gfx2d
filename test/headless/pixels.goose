@@ -122,6 +122,23 @@ fn main() {
     px = gfx::read_pixels(target);
     print("scale 2: ", at(19, 19), " ", at(20, 20), " ", at(59, 59), " ", at(60, 60), "; to_local ", inside,
           "; the transform ", scaled, "x; kept ", gfx2d::current_scale());
+
+    // Under a base scale the camera's viewport is the frame in its units,
+    // not in pixels: the world's origin lands in the middle; and
+    // reset_transform goes back to the base scale, not the identity.
+    var origin = float2_0;
+    var reset = 0.0;
+    gfx2d::draw_into(target, gfx2d::BLACK, 1, 2) {
+        gfx2d::camera(gfx2d::Camera2D { center: float2 { 0, 0 }, zoom: 1 }) {
+            origin = gfx2d::to_pixels(float2 { 0, 0 });
+            gfx2d::circle(0, 0, 5, white);
+        };
+        gfx2d::translate(7, 7);
+        gfx2d::reset_transform();
+        reset = gfx2d::current_transform().a;
+    };
+    px = gfx::read_pixels(target);
+    print("camera at scale 2: origin at ", origin, " ", at(64, 64), " ", at(80, 64), "; reset_transform ", reset, "x");
     gfx2d::set_scale(1);
     gfx::close();
 }

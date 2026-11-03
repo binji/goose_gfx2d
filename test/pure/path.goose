@@ -561,6 +561,14 @@ fn main() {
     }
     print("dash offset wraps: ", abs(dash_ink(-5) - dash_ink(25)) < 0.01, " ", abs(dash_ink(-35) - dash_ink(25)) < 0.01,
           ", and moves the dashes ", abs(dash_ink(-5) - dash_ink(0)) > 1);
+    // A negative dash length counts as 0 (walked as it is, the dasher never
+    // reached the end): 20 on and -10 off is 20 on and 0 off, solid.
+    fn dash_ink_of(on: f64, off: f64) -> f64 {
+        let m = gfx2d::tessellate_stroke(dashed_line, gfx2d::Stroke { width: 4, dash: [on, off] }, 1, false, false);
+        covered(m.vertices, m.indices)
+    }
+    print("a negative dash length is 0: ", abs(dash_ink_of(20, -10) - dash_ink_of(20, 0)) < 0.01, " ",
+          abs(dash_ink_of(20, -10) - 400) < 0.01, "; and ends: ", abs(dash_ink_of(1, -5) - 400) < 0.01);
     let bar_edges = 50 * (4 + 2 * sqrt(50.0 * 50 + 100 * 100));
     check("stripes", fill_area(bars, gfx2d::NONZERO, 0), 50 * 200, 0.5);
     check("stripes, fringe", fill_area(bars, gfx2d::NONZERO, 1) - 50 * 200, bar_edges * 0.125, bar_edges * 0.03);

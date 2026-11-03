@@ -133,7 +133,10 @@ fn add_fallback(f: Font, fallback: Font) {
 fn release(f: Font) {
     let i = entry_of(f);
     if i >= 0 {
-        font_entries[i].font = Font { 0 };
+        // Its entry out (the last one takes its place), so that no entry
+        // answers to a zero handle.
+        font_entries[i] = font_entries[font_entries.len - 1];
+        font_entries.resize(font_entries.len - 1);
         for &e in font_entries { if e.fallback == f { e.fallback = Font { 0 }; } }
     }
     if default_font_handle == f { default_font_handle = Font { 0 }; }
@@ -697,7 +700,7 @@ fn measure_text(s: const u8[:], style: TextStyle) -> float2 {
     float2 { w, (laid_lines.len * lh) as f32 }
 }
 fn measure_text(s: const u8[:], size: f64) -> float2 {
-    measure_text(s, TextStyle { size: size as f32 })
+    measure_text(s, TextStyle { size: size })
 }
 
 // Each character of s as text(x, y, s, style, …) draws it, alignment and
@@ -775,7 +778,7 @@ fn byte_at(x: f64, y: f64, s: const u8[:], style: TextStyle, p: float2) -> i64 {
 // s at (x, y), the top left of its first line, `size` pixels, in the
 // default font.
 fn text(x: f64, y: f64, s: const u8[:], size: f64, c) {
-    text(x, y, s, TextStyle { size: size as f32 }, c);
+    text(x, y, s, TextStyle { size: size }, c);
 }
 
 // s at (x, y) as `style` lays it out, painted with a Color or a Paint.

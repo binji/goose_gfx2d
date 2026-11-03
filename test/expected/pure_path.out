@@ -91,5 +91,6 @@ diamond grid, even-odd: ok
 diamond grid, fringe: ok
 diamond grid, even-odd fringe: ok
 dash offset wraps: true true, and moves the dashes true
+a negative dash length is 0: true true; and ends: true
 stripes: ok
 stripes, fringe: ok

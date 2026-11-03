@@ -56,7 +56,7 @@ struct Stroke {
     join: i32 = 0,                  // JOIN_MITER
     cap: i32 = 0,                   // CAP_BUTT
     miter_limit: f64 = 4.0,         // a miter longer than this many half widths is beveled
-    dash: f64[..8] = [],            // on, off, on, off, ... lengths; empty: solid
+    dash: f64[..8] = [],            // on, off, on, off, ... lengths (a negative one counts as 0); empty: solid
     dash_offset: f64 = 0.0,         // how far into the pattern the path starts; any sign, wrapped
     pixels: bool = false,           // width and dashes in pixels, whatever the transform
 }
@@ -1661,17 +1661,20 @@ fn tessellate_stroke(p: const Path&, s: Stroke, scale: f64 = 1.0, once: bool = f
 }
 
 // The contours cut into dashes by an on/off pattern starting `offset` into
-// it, as open contours appended to out_pts and out_contours.
+// it, as open contours appended to out_pts and out_contours. A negative
+// length counts as 0: walked as it is, it would move the pen back and
+// never reach the end.
 fn dash_contours(pts: const float2[:], contours: const Contour[:], pattern: const f32[:],
                  offset: f32, out_pts: float2[>..<]&, out_contours: Contour[>..<]&) {
+    fn dash(k: i64) -> f32 { max(pattern[k], 0.0) }
     var total: f32 = 0.0;
-    for d in pattern { total += max(d, 0.0); }
+    for k in pattern.len { total += dash(k); }
     if total <= 0.0 { return; }
     for c in contours {
         let segs = if c.closed { c.count } else { c.count - 1 };
         // Where in the pattern the contour starts.
         var k = 0;
-        var left = pattern[0];
+        var left = dash(0);
         // The offset wrapped into the pattern, whichever way it goes.
         var phase = offset % total;
         if phase < 0.0 { phase += total; }
@@ -1679,7 +1682,7 @@ fn dash_contours(pts: const float2[:], contours: const Contour[:], pattern: cons
             if phase >= left {
                 phase -= left;
                 k = (k + 1) % pattern.len;
-                left = pattern[k];
+                left = dash(k);
             } else {
                 left -= phase;
                 phase = 0.0;
@@ -1713,7 +1716,7 @@ fn dash_contours(pts: const float2[:], contours: const Contour[:], pattern: cons
                         out_pts.push(q);
                     }
                     k = (k + 1) % pattern.len;
-                    left = pattern[k];
+                    left = dash(k);
                 } else if k % 2 == 0 && len <= 0.0 {
                     out_pts.push(q);
                 }
