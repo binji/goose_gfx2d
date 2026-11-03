@@ -638,10 +638,16 @@ and ends with it.
     fixed-function blending, the same as paints.
   * `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `COLOR_DODGE`, `COLOR_BURN`,
     `HARD_LIGHT`, `SOFT_LIGHT`, `DIFFERENCE` and `EXCLUSION` (the W3C
-    separable modes), and `ERASE` (destination-out) and `KEEP`
-    (destination-in), need what's under the layer. The target is copied
-    into a backdrop texture by a copy pass, and the shader blends the two
-    and writes the result.
+    separable modes), and the Porter-Duff `ERASE` (destination-out),
+    `KEEP` (destination-in), `SOURCE_IN`, `SOURCE_OUT`, `SOURCE_ATOP`,
+    `DESTINATION_OVER`, `DESTINATION_ATOP` and `XOR`, need what's under
+    the layer. The target is copied into a backdrop texture by a copy
+    pass, and the shader blends the two and writes the result. Within a
+    clip it writes the result where the clip covers and the backdrop
+    elsewhere, mixed by the clip's coverage: the clip bounds what the
+    layer changes, as a canvas's does, so the modes that clear where the
+    layer is not clear only inside it. (For the other modes that is the
+    same as scaling the layer by the coverage.)
   * `blur` (a gaussian's sigma) blurs the layer with two separable passes;
     from sigma 5 at half resolution and from 10 at a quarter, after a box
     downsample pass, with the sigma scaled and the box's and the upsample's
@@ -686,8 +692,10 @@ and ends with it.
     is a scissored composite of nothing (or the pass's own clear, when the
     bounds cover most of the target), the blur passes, the backdrop copy
     and the composites are scissored, and a layer whose block drew nothing
-    is dropped, passes and all. `BLEND_KEEP` is the exception: it clears
-    the target wherever the layer is not, so it composites all of it.
+    is dropped, passes and all. `KEEP`, `SOURCE_IN`, `SOURCE_OUT` and
+    `DESTINATION_ATOP` are the exception: they clear the target wherever
+    the layer is not, so they composite all of it, and a layer of theirs
+    that drew nothing still composites nothing over it.
   * Pooled textures come back every frame and are made again only when
     the target's size changes or gfx is reopened. One left unused for
     eight frames is released, or for two if it is not the target's size,

@@ -5,7 +5,9 @@
 // alpha alone in the tint's color; under the clip the layer was opened in;
 // blended by a fixed-function mode (blend_out), or by one of the modes
 // that need what is under it (backdrop, a copy of the target), which write
-// the result whole.
+// the result whole. Outside the clip, those write the backdrop back: the
+// clip limits what the layer changes, so a mode that clears where the
+// layer is not clears inside the clip only.
 #include "paint.glsl"
 #include "sdf.glsl"
 #include "clip.glsl"
@@ -43,6 +45,12 @@ const uint BLEND_DIFFERENCE = 12u;
 const uint BLEND_EXCLUSION = 13u;
 const uint BLEND_ERASE = 14u;
 const uint BLEND_KEEP = 15u;
+const uint BLEND_SOURCE_IN = 16u;
+const uint BLEND_SOURCE_OUT = 17u;
+const uint BLEND_SOURCE_ATOP = 18u;
+const uint BLEND_DESTINATION_OVER = 19u;
+const uint BLEND_DESTINATION_ATOP = 20u;
+const uint BLEND_XOR = 21u;
 
 // The separable blend functions of the W3C's Compositing and Blending, on
 // unpremultiplied colors: b the backdrop, s the source.
@@ -71,6 +79,24 @@ vec3 blend_fn(uint mode, vec3 b, vec3 s) {
     return b + s - 2.0 * b * s;     // BLEND_EXCLUSION
 }
 
+// A mode that needs the backdrop, on premultiplied colors: s the layer, d
+// the backdrop. The Porter-Duff operators, then the separable modes,
+// source-over with the blend function where both are.
+vec4 blended(uint mode, vec4 s, vec4 d) {
+    if (mode == BLEND_ERASE) return d * (1.0 - s.a);
+    if (mode == BLEND_KEEP) return d * s.a;
+    if (mode == BLEND_SOURCE_IN) return s * d.a;
+    if (mode == BLEND_SOURCE_OUT) return s * (1.0 - d.a);
+    if (mode == BLEND_SOURCE_ATOP) return s * d.a + d * (1.0 - s.a);
+    if (mode == BLEND_DESTINATION_OVER) return s * (1.0 - d.a) + d;
+    if (mode == BLEND_DESTINATION_ATOP) return s * (1.0 - d.a) + d * s.a;
+    if (mode == BLEND_XOR) return s * (1.0 - d.a) + d * (1.0 - s.a);
+    vec3 cs = s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
+    vec3 cb = d.a > 0.0 ? d.rgb / d.a : vec3(0.0);
+    vec3 mixed = (1.0 - d.a) * s.rgb + (1.0 - s.a) * d.rgb + s.a * d.a * blend_fn(mode, cb, cs);
+    return vec4(mixed, s.a + d.a - s.a * d.a);
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy - offset;      // where in the layer, target pixels
     vec4 s = textureLod(layer, p / (scale * vec2(textureSize(layer, 0))), 0.0);
@@ -78,22 +104,12 @@ void main() {
     // (the sampler clamps): a shadow offset inward from the target's edge.
     if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, size))) s = vec4(0.0);
     if (shadow != 0u) s = vec4(tint.rgb, 1.0) * tint.a * s.a;
-    s *= opacity * clip_coverage(clip, gl_FragCoord.xy);
+    s *= opacity;
+    float inside = clip_coverage(clip, gl_FragCoord.xy);
     if (blend < BLEND_SCREEN) {
-        result = blend_out(s, blend);
+        result = blend_out(s * inside, blend);
         return;
     }
     vec4 d = textureLod(backdrop, gl_FragCoord.xy / size, 0.0);
-    if (blend == BLEND_ERASE) {         // the backdrop where the layer is not
-        result = d * (1.0 - s.a);
-        return;
-    }
-    if (blend == BLEND_KEEP) {          // the backdrop where the layer is
-        result = d * s.a;
-        return;
-    }
-    vec3 cs = s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
-    vec3 cb = d.a > 0.0 ? d.rgb / d.a : vec3(0.0);
-    vec3 mixed = (1.0 - d.a) * s.rgb + (1.0 - s.a) * d.rgb + s.a * d.a * blend_fn(blend, cb, cs);
-    result = vec4(mixed, s.a + d.a - s.a * d.a);
+    result = mix(d, blended(blend, s, d), inside);
 }

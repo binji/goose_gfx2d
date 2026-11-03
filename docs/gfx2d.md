@@ -164,7 +164,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `clip_rect(…) { … }`, `clip_rounded_rect(…) { … }`, `clip_circle(…) { … }`, `clip_ellipse(…) { … }` | analytic, anti-aliased, nested, under any transform |
 | `clip_path(path, rule) { … }` | by a path, through a mask texture |
 | `layer(opacity) { … }`, `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur }) { … }` | group opacity, blend modes, gaussian blur, drop shadow |
-| layer blend modes | `BLEND_NORMAL`, `ADD`, `MULTIPLY`, `REPLACE`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `COLOR_DODGE`, `COLOR_BURN`, `HARD_LIGHT`, `SOFT_LIGHT`, `DIFFERENCE`, `EXCLUSION`, `ERASE`, `KEEP` |
+| layer blend modes | `BLEND_NORMAL`, `ADD`, `MULTIPLY`, `REPLACE`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `COLOR_DODGE`, `COLOR_BURN`, `HARD_LIGHT`, `SOFT_LIGHT`, `DIFFERENCE`, `EXCLUSION`; Porter-Duff `ERASE` (destination-out), `KEEP` (destination-in), `SOURCE_IN`, `SOURCE_OUT`, `SOURCE_ATOP`, `DESTINATION_OVER`, `DESTINATION_ATOP`, `XOR`; in a clip, a layer changes only what is inside it |
 
 ### Pixel art
 
@@ -244,8 +244,9 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
   * A layer's texture is the target's size, but only the pixels its block
     draws, grown by its blur's and shadow's reach, are cleared, blurred and
     composited (gfx's scissor); a block that draws nothing leaves no
-    passes. `BLEND_KEEP` composites the whole target, since it clears what
-    the layer does not cover.
+    passes. `BLEND_KEEP`, `SOURCE_IN`, `SOURCE_OUT` and `DESTINATION_ATOP`
+    composite the whole target, even from a layer that drew nothing, since
+    they clear what the layer does not cover.
   * A blur of sigma 5 and up (`BLUR_DOWNSAMPLE_FROM`) runs at half
     resolution, of 10 and up at a quarter: the layer is box-downsampled
     in a pass, blurred there with the sigma scaled (what the box and the

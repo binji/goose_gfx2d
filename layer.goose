@@ -102,7 +102,9 @@ fn clip_path<F>(p: const Path&, rule: i64 = NONZERO) {
 
 // Paint.blend's fixed-function modes are paint.goose's BLEND_NORMAL, ADD,
 // MULTIPLY and REPLACE. These are for layers only: the W3C's separable
-// blend modes, and two Porter-Duff ones.
+// blend modes, and the Porter-Duff operators that source-over (NORMAL),
+// lighter (ADD) and copy (REPLACE) are not. In a clip, a layer changes the
+// target inside the clip only, whatever its mode.
 let BLEND_SCREEN = 4;
 let BLEND_OVERLAY = 5;
 let BLEND_DARKEN = 6;
@@ -115,6 +117,21 @@ let BLEND_DIFFERENCE = 12;
 let BLEND_EXCLUSION = 13;
 let BLEND_ERASE = 14;       // what is under the layer, cleared where the layer is (destination-out)
 let BLEND_KEEP = 15;        // what is under the layer, kept only where the layer is (destination-in)
+let BLEND_SOURCE_IN = 16;           // the layer where something is under it, and nothing else
+let BLEND_SOURCE_OUT = 17;          // the layer where nothing is under it, and nothing else
+let BLEND_SOURCE_ATOP = 18;         // the layer over what is under it, only where that is
+let BLEND_DESTINATION_OVER = 19;    // the layer under what is under it
+let BLEND_DESTINATION_ATOP = 20;    // what is under the layer over it, only where the layer is
+let BLEND_XOR = 21;                 // each where the other is not
+let BLEND_LAST = 21;
+
+// The modes that clear the target where the layer is not (inside the clip
+// the layer is in): they composite all of it, not only where the layer
+// drew, and a layer that drew nothing clears it.
+fn clears_outside(blend: i64) -> bool {
+    blend == BLEND_KEEP || blend == BLEND_SOURCE_IN || blend == BLEND_SOURCE_OUT ||
+    blend == BLEND_DESTINATION_ATOP
+}
 
 struct LayerDesc {
     opacity: f64 = 1.0,
@@ -208,6 +225,23 @@ fn composite(layer: gfx::Texture, backdrop: gfx::Texture, u: CompositeUniforms, 
     composites.len - 1
 }
 
+// A layer's contents composited onto the pass `back` (open) in `blend`,
+// with what is under them copied first for a mode that blends with it.
+fn composite_mode(back: Pass, content: gfx::Texture, blend: i64, opacity: f64, clip: u32, scale: f32,
+                  sc: Scissor) {
+    var backdrop = gfx::Texture { 0 };
+    if blend > BLEND_REPLACE {
+        // What is under the layer, copied, to blend with: from the target, or
+        // where a multisampled one resolves.
+        backdrop = pooled(state.width, state.height, gfx::RGBA8, 1);
+        close_pass();
+        blur_pass(if back.resolve.id != 0 { back.resolve } else { back.target }, backdrop, float2_0, 0.0, sc);
+        open_pass(back.target, back.resolve, back.samples, false);
+    }
+    composite(content, backdrop, CompositeUniforms { opacity: opacity as f32, blend: clamp(blend, 0, BLEND_LAST) as u32,
+                                                     clip: clip, scale: scale, .. }, sc);
+}
+
 // The block drawn into a layer, composited as `d` says. The layer's
 // texture is the target's size, from the pool, but only the pixels the
 // block draws, grown by the blur's and the shadow's reach, are touched:
@@ -238,9 +272,13 @@ fn layer<F>(d: LayerDesc) {
     let cleared = scissor_of(inflate(drawn, float2 { reach, reach }));
     if is_empty(drawn) || is_nothing(cleared) {
         // Nothing drawn, or nothing in the target: the layer's pass is left
-        // out, and nothing is composited.
+        // out, and nothing is composited; but for a mode that clears where
+        // the layer is not, nothing at all is composited over the whole target.
         open_pass(back.target, back.resolve, back.samples, false);
         passes[layer_pass].end_batch = passes[layer_pass].first_batch;
+        if clears_outside(d.blend) {
+            composite_mode(back, renderer.white, d.blend, 0.0, clip, 1.0, Scissor { 0, 0, state.width, state.height });
+        }
         return;
     }
     // A layer covering most of the target is cleared the plain way, which
@@ -285,21 +323,11 @@ fn layer<F>(d: LayerDesc) {
                                           .. }, sc);
         }
     }
-    // KEEP changes the target wherever the layer is not, so it needs all of it.
-    let sc = if d.blend == BLEND_KEEP { Scissor { 0, 0, state.width, state.height } } else { scissor_of(content_bounds) };
+    // KEEP and the like change the target wherever the layer is not, so
+    // they need all of it.
+    let sc = if clears_outside(d.blend) { Scissor { 0, 0, state.width, state.height } } else { scissor_of(content_bounds) };
     if !is_nothing(sc) {
-        var backdrop = gfx::Texture { 0 };
-        if d.blend > BLEND_REPLACE {
-            // What is under the layer, copied, to blend with: from the target, or
-            // where a multisampled one resolves.
-            backdrop = pooled(state.width, state.height, gfx::RGBA8, 1);
-            close_pass();
-            blur_pass(if back.resolve.id != 0 { back.resolve } else { back.target }, backdrop, float2_0, 0.0, sc);
-            open_pass(back.target, back.resolve, back.samples, false);
-        }
-        composite(content, backdrop, CompositeUniforms { opacity: d.opacity as f32, blend: clamp(d.blend, 0, 15) as u32,
-                                                         clip: clip, scale: if d.blur > 0.0 { bp.factor } else { 1.0 },
-                                                         .. }, sc);
+        composite_mode(back, content, d.blend, d.opacity, clip, if d.blur > 0.0 { bp.factor as f32 } else { 1.0 }, sc);
     }
     // What this layer puts on the target counts as drawn by the one around it.
     if in_layer() {

@@ -135,6 +135,57 @@ fn main() {
     blended(gfx2d::BLEND_ADD, gfx2d::rgba(0x404040, 1.0));
     print("add: ", near(10, 10, 192, 192, 192, 255));
 
+    // The Porter-Duff operators, a layer of red at 0.8 over the left half,
+    // over a backdrop of blue at 0.6 (premultiplied, as the target keeps
+    // it: s = (0.8, 0, 0, 0.8), d = (0, 0, 0.6, 0.6)), inside the layer's
+    // shape and outside it (where s is 0).
+    fn porter_duff(mode: i64) {
+        draw(gfx2d::TRANSPARENT) {
+            gfx2d::rect(0, 0, 128, 128, gfx2d::rgba(0x0000FF, 0.6));
+            gfx2d::layer(gfx2d::LayerDesc { blend: mode as i32 }) { gfx2d::rect(0, 0, 64, 128, gfx2d::rgba(0xFF0000, 0.8)); };
+        };
+    }
+    // s d.a = (0.48, 0, 0, 0.48); nothing outside.
+    porter_duff(gfx2d::BLEND_SOURCE_IN);
+    print("source-in: ", near(10, 10, 122, 0, 0, 122), " outside ", near(100, 10, 0, 0, 0, 0));
+    // s (1 - d.a) = (0.32, 0, 0, 0.32); nothing outside.
+    porter_duff(gfx2d::BLEND_SOURCE_OUT);
+    print("source-out: ", near(10, 10, 82, 0, 0, 82), " outside ", near(100, 10, 0, 0, 0, 0));
+    // s d.a + d (1 - s.a) = (0.48, 0, 0.12, 0.6); d outside.
+    porter_duff(gfx2d::BLEND_SOURCE_ATOP);
+    print("source-atop: ", near(10, 10, 122, 0, 31, 153), " outside ", near(100, 10, 0, 0, 153, 153));
+    // s (1 - d.a) + d = (0.32, 0, 0.6, 0.92); d outside.
+    porter_duff(gfx2d::BLEND_DESTINATION_OVER);
+    print("destination-over: ", near(10, 10, 82, 0, 153, 235), " outside ", near(100, 10, 0, 0, 153, 153));
+    // s (1 - d.a) + d s.a = (0.32, 0, 0.48, 0.8); nothing outside.
+    porter_duff(gfx2d::BLEND_DESTINATION_ATOP);
+    print("destination-atop: ", near(10, 10, 82, 0, 122, 204), " outside ", near(100, 10, 0, 0, 0, 0));
+    // s (1 - d.a) + d (1 - s.a) = (0.32, 0, 0.12, 0.44); d outside.
+    porter_duff(gfx2d::BLEND_XOR);
+    print("xor: ", near(10, 10, 82, 0, 31, 112), " outside ", near(100, 10, 0, 0, 153, 153));
+    // In a clip, only inside it: source-in in the top half leaves the
+    // bottom half's backdrop alone, layer or not.
+    draw(gfx2d::TRANSPARENT) {
+        gfx2d::rect(0, 0, 128, 128, gfx2d::rgba(0x0000FF, 0.6));
+        gfx2d::clip_rect(0, 0, 128, 64) {
+            gfx2d::layer(gfx2d::LayerDesc { blend: gfx2d::BLEND_SOURCE_IN as i32 }) {
+                gfx2d::rect(0, 0, 64, 128, gfx2d::rgba(0xFF0000, 0.8));
+            };
+        };
+    };
+    print("source-in in a clip: inside ", near(10, 10, 122, 0, 0, 122), " and outside it ", near(100, 10, 0, 0, 0, 0),
+          "; below the clip, the backdrop ", near(10, 100, 0, 0, 153, 153), " and ", near(100, 100, 0, 0, 153, 153));
+    // A layer that draws nothing still clears, in the modes that clear
+    // where it is not.
+    draw(gfx2d::rgb(0x808080)) {
+        gfx2d::layer(gfx2d::LayerDesc { blend: gfx2d::BLEND_SOURCE_IN as i32 }) { };
+    };
+    let cleared = near(10, 10, 0, 0, 0, 0) && near(100, 100, 0, 0, 0, 0);
+    draw(gfx2d::rgb(0x808080)) {
+        gfx2d::layer(gfx2d::LayerDesc { blend: gfx2d::BLEND_XOR as i32 }) { };
+    };
+    print("an empty layer: source-in clears ", cleared, ", xor leaves the target ", near(10, 10, 128, 128, 128, 255));
+
     // Blur keeps the total and softens the edge.
     let sharp = area() { gfx2d::rect(32, 32, 64, 64, white); };
     let soft = area() { gfx2d::layer(gfx2d::LayerDesc { blur: 4 }) { gfx2d::rect(32, 32, 64, 64, white); }; };

@@ -89,7 +89,7 @@ glyphs); they are spelled out here.
 
 ## Compositing
 
-8. **Some Porter-Duff operators are missing.** There are source-over
+8. ~~**Some Porter-Duff operators are missing.**~~ Done. There are source-over
    (`NORMAL`), lighter (`ADD`), copy (`REPLACE`), destination-out
    (`ERASE`) and destination-in (`KEEP`), but not source-in, source-out,
    source-atop, destination-over, destination-atop or xor.

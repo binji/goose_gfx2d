@@ -20,6 +20,14 @@ overlay: true
 erase: true outside true
 keep: true outside true
 add: true
+source-in: true outside true
+source-out: true outside true
+source-atop: true outside true
+destination-over: true outside true
+destination-atop: true outside true
+xor: true outside true
+source-in in a clip: inside true and outside it true; below the clip, the backdrop true and true
+an empty layer: source-in clears true, xor leaves the target true
 blur: total kept true, edge true, outside true, middle true
 shadow: under true, beside true, none up-left true
 shadow at the edge: none above its offset true, below it true
