@@ -14,6 +14,7 @@ polygon outline: ok
 stretched stroke: ok
 stroke in pixels: ok
 crossing: 128,128,128,255 elsewhere 128,128,128,255 128,128,128,255 at the join 128,128,128,255
+diagonal crossing: 624 pixels well inside it, from 128 to 128; far from it 128,128,128,255; its edges antialiased true
 gradient fill: true true hole 0,0,0,255
 mesh: the fill's pixels true, 24 triangles
 rounded rect path, per-corner radii: ok

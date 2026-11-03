@@ -126,7 +126,7 @@ pays, then features with a cheap path through what is already built, and
 last the ones that need a lot for a few programs. Each says why it sits
 where it does.
 
-10. **A translucent stroke shows faint lines where it crosses itself.**
+10. ~~**A translucent stroke shows faint lines where it crosses itself.**~~ Done.
     Every edge of a tessellated outline gets a fringe, including the
     stretches inside the fill: where a translucent stroke crosses or
     overlaps itself (`chart_translucent` in the benchmark; any chart with
@@ -151,6 +151,28 @@ where it does.
     pass. A headless test draws a half-transparent self-crossing stroke
     and finds the crossing's pixels the same as the stroke's elsewhere.
     `chart_translucent` not slower.
+    *As done:* the stretches come from the trapezoids: a trapezoid's sides
+    are the fill's edge from its top to its bottom, recorded as it is
+    emitted, and an edge's pieces joined where they meet. Two spans in a
+    band that meet with nothing between are one span, so an edge two
+    contours share is no trapezoid's side and gets no fringe. Horizontal
+    edges, which make no band, get it where the spans just above and below
+    them differ. A stretch ends on the corner's miter where the fill's edge
+    goes on into the next edge of its contour, and square to the edge at a
+    crossing. The old fringe was worse than faint lines: it took one side
+    for a whole contour, from a point beside its longest edge, so where
+    that point had fill on both sides (a pentagram under nonzero, the
+    tests' crossing polyline) the path had no fringe at all, and where the
+    side changed along a contour (a bow tie, an even-odd pentagram) part of
+    the fringe went inward. The tests check each of these.
+    *Measured* (record, ms, Arch in WSL2 on the RTX 3070 Ti machine, three
+    rounds): `many_contours` 5.8 to 0.8 and `stripes` 0.52 to 0.14, the
+    side test's winding numbers gone; `big_path` 10.5 to 11.0;
+    `self_crossing` 8.1 to 8.6, with 22,572 triangles for 9,976, a fringe
+    it mostly lacked; `chart_translucent` 13.6 to 15.3, so the check is
+    not met. Its 1,250 small fills a frame pay for sorting and joining
+    each fill's stretches by edge; the fringe it had before was cheaper
+    because it fringed every edge.
 
 11. **Shapes and paths break each other's batches.** Shapes are instances
     pulled from a storage buffer by the `shape` pipeline; paths are

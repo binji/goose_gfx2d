@@ -253,6 +253,59 @@ fn main() {
           fringe_outside(holed, gfx2d::NONZERO), ", even-odd ", fringe_outside(same, gfx2d::EVEN_ODD),
           ", star ", fringe_outside(starred, gfx2d::NONZERO));
 
+    // The fringe goes only along the fill's edge, where a path crosses
+    // itself too: none of its vertices (alpha under 1) lies a fifth of a
+    // pixel or more inside the fill, and it adds an eighth of a pixel per
+    // unit of the fill's edge, as a simple outline of the same shape does.
+    fn fringe_inside(p: const gfx2d::Path&, rule: i64) -> i64 {
+        var pts: float2[>..<] = [];
+        var contours: gfx2d::Contour[>..<] = [];
+        gfx2d::flatten(p, gfx2d::IDENTITY, 0.01, pts, contours);
+        var v: gfx2d::TessVertex[>..<] = [];
+        var idx: u32[>..<] = [];
+        gfx2d::fill_triangles(pts, contours, rule, 1, v, idx);
+        var n = 0;
+        for q in v {
+            if q.alpha >= 1.0 { continue; }
+            var deep = true;
+            for d in [float2 { 0.2, 0 }, float2 { -0.2, 0 }, float2 { 0, 0.2 }, float2 { 0, -0.2 }] {
+                if !gfx2d::filled(gfx2d::winding_at(pts, contours, q.p + d), rule) { deep = false; }
+            }
+            if deep { n++; }
+        }
+        n
+    }
+    fn fringe_of(p: const gfx2d::Path&, rule: i64) -> f64 { fill_area(p, rule, 1) - fill_area(p, rule, 0) }
+    // The pentagram's outline under nonzero, as star() makes it.
+    var star_outline = gfx2d::Path {};
+    gfx2d::star(star_outline, 0, 0, r, ri, 5);
+    // The bow tie as its two triangles.
+    var bow_halves = gfx2d::Path {};
+    gfx2d::polygon(bow_halves, [float2 { 0, 0 }, float2 { 50, 50 }, float2 { 0, 100 }]);
+    gfx2d::polygon(bow_halves, [float2 { 100, 0 }, float2 { 100, 100 }, float2 { 50, 50 }]);
+    // The even-odd pentagram as its five points, triangles touching at
+    // their corners.
+    var star_points = gfx2d::Path {};
+    for i in 5 {
+        let a = -PI / 2 + i * TAU / 5;
+        gfx2d::polygon(star_points, [float2 { (r * cos(a)) as f32, (r * sin(a)) as f32 },
+                                     float2 { (ri * cos(a + PI / 5)) as f32, (ri * sin(a + PI / 5)) as f32 },
+                                     float2 { (ri * cos(a - PI / 5)) as f32, (ri * sin(a - PI / 5)) as f32 }]);
+    }
+    // Two squares side by side, sharing an edge.
+    var pair = gfx2d::Path {};
+    gfx2d::rect(pair, 0, 0, 50, 50);
+    gfx2d::rect(pair, 50, 0, 50, 50);
+    print("fringe inside the fill: pentagram ", fringe_inside(star, gfx2d::NONZERO), " ",
+          fringe_inside(star, gfx2d::EVEN_ODD), ", bow tie ", fringe_inside(bow, gfx2d::NONZERO), " ",
+          fringe_inside(bow, gfx2d::EVEN_ODD), ", squares side by side ", fringe_inside(pair, gfx2d::NONZERO));
+    check("pentagram's fringe, as its outline's", fringe_of(star, gfx2d::NONZERO),
+          fringe_of(star_outline, gfx2d::NONZERO), 0.5);
+    check("pentagram's fringe, even-odd, as its points'", fringe_of(star, gfx2d::EVEN_ODD),
+          fringe_of(star_points, gfx2d::NONZERO), 1);
+    check("bow tie's fringe, as its halves'", fringe_of(bow, gfx2d::NONZERO), fringe_of(bow_halves, gfx2d::NONZERO), 0.5);
+    check("squares side by side, fringe", fringe_of(pair, gfx2d::NONZERO), 300 * 0.125, 1);
+
     print("contains: ", gfx2d::contains(holed, float2 { 10, 10 }), " ",
           gfx2d::contains(holed, float2 { 50, 50 }), " ",
           gfx2d::contains(same, float2 { 50, 50 }), " ",
@@ -356,7 +409,27 @@ fn main() {
     // units, and the area the same; a hairline's alpha is its width.
     let fine = gfx2d::tessellate_stroke(corner, gfx2d::Stroke { width: 10 }, 2.0);
     let hair = gfx2d::tessellate_stroke(corner, gfx2d::Stroke { width: 0.25 }, 1.0);
-    let once = gfx2d::tessellate_stroke(cross, gfx2d::Stroke { width: 10, join: gfx2d::JOIN_ROUND as i32, cap: 1 }, 1.0, true, false);
+    let once = gfx2d::tessellate_stroke(cross, gfx2d::Stroke { width: 10, join: gfx2d::JOIN_ROUND, cap: 1 }, 1.0, true, false);
+    // Antialiased, its fringe stays on its edge where it crosses itself:
+    // with round joins and caps the stroke is what lies within 5 of the
+    // line, and no fringe vertex lies half a pixel inside that.
+    let once_aa = gfx2d::tessellate_stroke(cross, gfx2d::Stroke { width: 10, join: gfx2d::JOIN_ROUND, cap: 1 }, 1.0, true);
+    var fringe_in = 0;
+    var fringe_n = 0;
+    for q in once_aa.vertices {
+        if q.alpha >= 1.0 { continue; }
+        fringe_n++;
+        var d = 1e9;
+        for i in 3 {
+            let a = line_pts[i];
+            let e = line_pts[i + 1] - a;
+            // (dot is a path by now.)
+            let t = clamp(((q.p.x - a.x) * e.x + (q.p.y - a.y) * e.y) / (e.x * e.x + e.y * e.y), 0.0, 1.0);
+            d = min(d, length(q.p - (a + e * float2 { t, t })));
+        }
+        if d < 4.5 { fringe_in++; }
+    }
+    print("translucent stroke's fringe: ", fringe_n > 0, ", inside it ", fringe_in);
     print("mesh at scale 2: ", abs(covered(fine.vertices, fine.indices) - 2000) < 0.5, ", scale ", fine.scale,
           "; a hairline's alpha ", hair.alpha, "; drawn once where it crosses ",
           abs(covered(once.vertices, once.indices) - hits * 0.01) < 3);

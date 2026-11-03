@@ -15,8 +15,9 @@
 // vertex's y and every crossing, and in each band the fill rule picks the
 // spans between edges, each a trapezoid. That handles holes, any
 // self-intersection and both fill rules in one way. A convex outline, the
-// commonest case, is a fan instead. Either gets a fringe a pixel wide along
-// its outline, whose alpha falls to 0, for antialiasing.
+// commonest case, is a fan instead. Either gets a fringe along the fill's
+// edge, whose alpha falls to 0, for antialiasing: not along the parts of
+// the outline inside the fill, where a path crosses itself.
 //
 // A stroke becomes an outline (one per open subpath, two per closed one),
 // filled by the nonzero rule: so where a stroke crosses itself or its
@@ -669,31 +670,6 @@ fn winding_of(pts: const float2[:], c: Contour, q: float2) -> i64 {
     }
     w
 }
-// The same, given each contour's box (x0, y0, x1, y1): a closed contour
-// winds no times about a point outside its box, so only the contours
-// whose box holds q are walked.
-fn winding_in_boxes(pts: const float2[:], contours: const Contour[:], boxes: const float4[:], q: float2) -> i64 {
-    var w = 0;
-    for c, ci in contours {
-        let b = boxes[ci];
-        if q.x < b.x || q.y < b.y || q.x > b.z || q.y > b.w { continue; }
-        w += winding_of(pts, c, q);
-    }
-    w
-}
-var tess_boxes: float4[>..<] = [];
-fn contour_boxes(pts: const float2[:], contours: const Contour[:], boxes: float4[>..<]&) {
-    boxes.resize(0);
-    for c in contours {
-        var b = float4 { 1e30, 1e30, -1e30, -1e30 };
-        for i in c.count {
-            let p = pts[c.first + i];
-            b = float4 { min(b.x, p.x), min(b.y, p.y), max(b.z, p.x), max(b.w, p.y) };
-        }
-        boxes.push(b);
-    }
-}
-
 // Whether q is inside the path, by `rule`.
 fn contains(path: const Path&, q: float2, rule: i64 = NONZERO) -> bool {
     var pts: float2[>..<] = [];
@@ -739,7 +715,7 @@ fn is_convex(pts: const float2[:], c: Contour) -> bool {
 // For each point of a closed contour, the direction its fringe goes out:
 // the miter of its edges' normals, pointing away from the fill, of length
 // such that it moves each edge by 1 (capped at 4 where corners are sharp).
-// `side` is fill_side's: +1 when the fill is on the edges' left, -1 on
+// `side` is +1 when the fill is on the edges' left (perp's side), -1 on
 // their right.
 fn fringe_normal(pts: const float2[:], c: Contour, i: i64, side: f32) -> float2 {
     let p = pts[c.first + i];
@@ -754,30 +730,6 @@ fn fringe_normal(pts: const float2[:], c: Contour, i: i64, side: f32) -> float2 
     m * float2 { -side, -side }
 }
 
-// Which side of contour c the fill is on, by testing just beside the
-// middle of its longest edge: +1 for the left of its direction, -1 for the
-// right, 0 for neither (an edge with fill or with none on both sides).
-// `boxes` are the contours' (contour_boxes), so that only the ones around
-// the test points are asked.
-fn fill_side(pts: const float2[:], contours: const Contour[:], boxes: const float4[:], c: Contour, rule: i64,
-             scale: f32) -> f32 {
-    var best = 0;
-    var best_len: f32 = -1.0;
-    for i in c.count {
-        let l = length(pts[c.first + (i + 1) % c.count] - pts[c.first + i]);
-        if l > best_len { best_len = l; best = i; }
-    }
-    let a = pts[c.first + best];
-    let b = pts[c.first + (best + 1) % c.count];
-    let mid = (a + b) * float2 { 0.5, 0.5 };
-    let off = perp(unit(b - a)) * float2 { 0.01 * scale, 0.01 * scale };
-    let left = filled(winding_in_boxes(pts, contours, boxes, mid + off), rule);
-    let right = filled(winding_in_boxes(pts, contours, boxes, mid - off), rule);
-    if left && !right { return 1.0; }
-    if right && !left { return -1.0; }
-    0.0
-}
-
 fn add_vertex(out: TessVertex[>..<]&, p: float2, alpha: f32) -> u32 {
     out.push(TessVertex { p, alpha });
     (out.len - 1) as u32
@@ -787,8 +739,9 @@ fn add_quad(idx: u32[>..<]&, a: u32, b: u32, c: u32, d: u32) {
 }
 
 // An edge going down, from y0 to y1 > y0, with the direction the contour
-// went it: +1 down, -1 up.
-struct Edge { x0: f32, y0: f32, x1: f32, y1: f32, dir: i32, id: i32 }
+// went it: +1 down, -1 up; and which contour edge it is (`local`, counting
+// the edges of the contours fill_bands fills, in order), for the fringe.
+struct Edge { x0: f32, y0: f32, x1: f32, y1: f32, dir: i32, id: i32, local: i32 }
 fn x_at(e: Edge, y: f32) -> f32 { e.x0 + (e.x1 - e.x0) * (y - e.y0) / (e.y1 - e.y0) }
 
 // An edge across one band: x at its top and bottom.
@@ -804,6 +757,42 @@ var tess_active: Edge[>..<] = [];
 var tess_band: Crossing[>..<] = [];
 var tess_open: OpenTrap[>..<] = [];
 var tess_trap_of: i32[>..<] = [];       // by edge id: the open trapezoid it is the left of, or -1
+
+// The fringe goes only where the fill has an edge: along the stretches of
+// the contours' edges with fill on one side and none on the other. Where
+// a path crosses or overlaps itself, as a translucent stroke's outline
+// does, the edges inside the fill get none (drawn over the fill, it would
+// show as faint lines); and where two contours meet edge to edge, the
+// edges they share get none. fill_bands finds the stretches as it sweeps:
+// a trapezoid's sides are the fill's edge from its top to its bottom (two
+// spans meeting with nothing between are one, so a shared edge is no
+// trapezoid's side); and a horizontal edge, which makes no band, is the
+// fill's edge where the spans just above and just below it differ.
+//
+// A stretch of a contour edge bounding the fill: from t0 to t1 along it
+// (0 at its point, 1 at the next; exactly so at the ends), with the fill
+// on its left (side +1, as fringe_normal's) or its right (-1).
+struct FringeRun { edge: i32, t0: f32, t1: f32, side: f32 }
+// A horizontal contour edge, which the sweep has no Edge for: at y, from
+// x0 to x1 in the contour's direction.
+struct Flat { y: f32, x0: f32, x1: f32, edge: i32 }
+// A stretch of a horizontal line with fill on one side of it only: below
+// (+y) or above.
+struct OneSided { x0: f32, x1: f32, below: bool }
+
+var tess_fringing = false;              // fill_bands finds the fringe's stretches
+var tess_eps: f32 = 0.0;                // span ends closer than this are at the same place (0: equal)
+var tess_runs: FringeRun[>..<] = [];
+var tess_sorted_runs: FringeRun[>..<] = [];
+var tess_run_first: i64[>..<] = [];     // by contour edge: where its runs start in tess_sorted_runs
+var tess_start_side: f32[>..<] = [];    // by contour edge: the side of its run from its start, or 0
+var tess_end_side: f32[>..<] = [];      // and of its run to its end
+var tess_flats: Flat[>..<] = [];
+var tess_next_flat = 0;
+var tess_above: f32[>..<] = [];         // the spans at the bottom of the band before, as x pairs
+var tess_below: f32[>..<] = [];         // and at the top of this one
+var tess_pairs: float2[>..<] = [];
+var tess_one_sided: OneSided[>..<] = [];
 
 // Past this much work (edges looked at, band after band) or this many
 // vertices out, a fill gives up, drawing what it has, rather than take
@@ -832,31 +821,128 @@ fn fill_triangles(pts: const float2[:], contours: const Contour[:], rule: i64, f
             }
         }
     }
+    tess_fringing = fringe > 0.0;
+    tess_eps = fringe * 0.001;
     fill_bands(pts, contours, rule, out, idx);
-    if fringe > 0.0 {
-        let half = fringe * 0.5;
-        contour_boxes(pts, contours, tess_boxes);
-        for c in contours {
-            if c.count < 3 { continue; }
-            let side = fill_side(pts, contours, tess_boxes, c, rule, fringe);
-            if side == 0.0 { continue; }
-            // From the edge, where the fill's own triangles stop and a pixel
-            // is half covered, to half a pixel out, uncovered.
-            let base = out.len as u32;
-            for i in c.count {
-                let p = pts[c.first + i];
-                let n = fringe_normal(pts, c, i, side);
-                add_vertex(out, p, 0.5);
-                add_vertex(out, p + n * float2 { half, half }, 0.0);
+    if tess_fringing { fringe_runs(pts, contours, fringe, out, idx); }
+    tess_fringing = false;
+}
+
+// The fringe along the stretches fill_bands found: from the edge, where
+// the fill's own triangles stop and a pixel is half covered, to half a
+// pixel out, uncovered. Where a stretch goes on round a corner into the
+// next edge's, both end on the corner's miter (fringe_normal), so that
+// they meet; elsewhere (where the fill's edge goes on along another
+// contour, past a crossing) square to the edge.
+fn fringe_runs(pts: const float2[:], contours: const Contour[:], fringe: f32, out: TessVertex[>..<]&,
+               idx: u32[>..<]&) {
+    // The runs by contour edge, by a counting sort.
+    var edges = 0;
+    for c in contours { if c.count >= 3 { edges += c.count; } }
+    tess_run_first.resize(0);
+    tess_run_first.resize(edges + 1, 0);
+    for r in tess_runs { tess_run_first[r.edge + 1]++; }
+    for i in edges { tess_run_first[i + 1] += tess_run_first[i]; }
+    tess_sorted_runs.resize(tess_runs.len, FringeRun { 0, 0.0, 0.0, 0.0 });
+    for r in tess_runs {
+        tess_sorted_runs[tess_run_first[r.edge]] = r;
+        tess_run_first[r.edge]++;
+    }
+    // Each start has moved on to the next edge's: back by one.
+    var e = edges;
+    while e > 0 {
+        tess_run_first[e] = tess_run_first[e - 1];
+        e--;
+    }
+    tess_run_first[0] = 0;
+    // An edge's runs that meet, with the fill on the same side, as one: a
+    // trapezoid ends where the edge across from it changes, and its sides
+    // go on in the next. They come in order down the edge. And the sides of
+    // the runs from each edge's start and to its end.
+    tess_start_side.resize(0);
+    tess_start_side.resize(edges, 0.0);
+    tess_end_side.resize(0);
+    tess_end_side.resize(edges, 0.0);
+    var w = 0;
+    var from = 0;
+    for i in edges {
+        let to = tess_run_first[i + 1];
+        tess_run_first[i] = w;
+        for k in from..to {
+            let r = tess_sorted_runs[k];
+            if w > tess_run_first[i] {
+                let q .= tess_sorted_runs[w - 1];
+                if q.side == r.side && (q.t1 == r.t0 || q.t0 == r.t1) {
+                    q.t0 = min(q.t0, r.t0);
+                    q.t1 = max(q.t1, r.t1);
+                    if q.t0 == 0.0 { tess_start_side[i] = q.side; }
+                    if q.t1 == 1.0 { tess_end_side[i] = q.side; }
+                    continue;
+                }
             }
-            for i in c.count {
-                if is_inner_edge(c, i) { continue; }
-                let j = (i + 1) % c.count;
-                add_quad(idx, base + 2 * i as u32, base + 2 * j as u32, base + 2 * j as u32 + 1,
-                         base + 2 * i as u32 + 1);
+            if r.t0 == 0.0 { tess_start_side[i] = r.side; }
+            if r.t1 == 1.0 { tess_end_side[i] = r.side; }
+            tess_sorted_runs[w] = r;
+            w++;
+        }
+        from = to;
+    }
+    tess_run_first[edges] = w;
+
+    let h = float2 { fringe * 0.5, fringe * 0.5 };
+    // The fringe vertices the last run ended on, mitered, at point
+    // shared_at, for the next run to start on.
+    var shared_at = -1;
+    var shared_side: f32 = 0.0;
+    var shared_in: u32 = 0;
+    var shared_out: u32 = 0;
+    var base = 0;
+    for c in contours {
+        if c.count < 3 { continue; }
+        for i in c.count {
+            if is_inner_edge(c, i) { continue; }
+            let j = (i + 1) % c.count;
+            let a = pts[c.first + i];
+            let b = pts[c.first + j];
+            for k in tess_run_first[base + i]..tess_run_first[base + i + 1] {
+                let r = tess_sorted_runs[k];
+                // The last run ended on this corner, mitered: it starts on
+                // the same vertices.
+                let shared = r.t0 == 0.0 && shared_at == c.first + i && shared_side == r.side;
+                let from_corner = shared || (r.t0 == 0.0 && run_reaches(c, base, (i + c.count - 1) % c.count, r.side, true));
+                let to_corner = r.t1 == 1.0 && run_reaches(c, base, j, r.side, false);
+                var square = float2_0;
+                if !from_corner || !to_corner { square = perp(unit(b - a)) * float2 { -r.side, -r.side }; }
+                var v0: u32 = 0;
+                var v3: u32 = 0;
+                if shared {
+                    v0 = shared_in;
+                    v3 = shared_out;
+                } else {
+                    let p0 = if r.t0 == 0.0 { a } else { a + (b - a) * float2 { r.t0, r.t0 } };
+                    let n0 = if from_corner { fringe_normal(pts, c, i, r.side) } else { square };
+                    v0 = add_vertex(out, p0, 0.5);
+                    v3 = add_vertex(out, p0 + n0 * h, 0.0);
+                }
+                let p1 = if r.t1 == 1.0 { b } else { a + (b - a) * float2 { r.t1, r.t1 } };
+                let n1 = if to_corner { fringe_normal(pts, c, j, r.side) } else { square };
+                let v1 = add_vertex(out, p1, 0.5);
+                let v2 = add_vertex(out, p1 + n1 * h, 0.0);
+                add_quad(idx, v0, v1, v2, v3);
+                shared_at = if to_corner { c.first + j } else { -1 };
+                shared_side = r.side;
+                shared_in = v1;
+                shared_out = v2;
             }
         }
+        base += c.count;
     }
+}
+
+// Whether edge i of contour c (whose edges are counted from base) has a
+// stretch with the fill on `side` reaching its end (at_end) or its start.
+fn run_reaches(c: Contour, base: i64, i: i64, side: f32, at_end: bool) -> bool {
+    (if at_end { tess_end_side[base + i] } else { tess_start_side[base + i] }) == side && !is_inner_edge(c, i)
 }
 
 // A convex contour: a fan over its outline moved in by half the fringe,
@@ -887,21 +973,30 @@ fn fill_convex(pts: const float2[:], c: Contour, fringe: f32, out: TessVertex[>.
 }
 
 // Any fill: in bands between the ys where edges start, end or cross, the
-// spans the rule fills, as trapezoids. Exact, with no fringe of its own.
+// spans the rule fills, as trapezoids. Exact, with no fringe of its own;
+// with tess_fringing, it finds where the fringe goes (tess_runs).
 fn fill_bands(pts: const float2[:], contours: const Contour[:], rule: i64,
               out: TessVertex[>..<]&, idx: u32[>..<]&) {
     tess_edges.resize(0);
     tess_ys.resize(0);
+    tess_flats.resize(0);
+    tess_runs.resize(0);
+    var local = 0;
     for c in contours {
         if c.count < 3 { continue; }
         for i in c.count {
             let a = pts[c.first + i];
             let b = pts[c.first + (i + 1) % c.count];
-            if a.y == b.y { continue; }
-            if a.y < b.y { tess_edges.push(Edge { a.x, a.y, b.x, b.y, 1, 0 }); }
-            else { tess_edges.push(Edge { b.x, b.y, a.x, a.y, -1, 0 }); }
+            let e = (local + i) as i32;
+            if a.y == b.y {
+                if tess_fringing && a.x != b.x { tess_flats.push(Flat { a.y, a.x, b.x, e }); }
+                continue;
+            }
+            if a.y < b.y { tess_edges.push(Edge { a.x, a.y, b.x, b.y, 1, 0, e }); }
+            else { tess_edges.push(Edge { b.x, b.y, a.x, a.y, -1, 0, e }); }
             tess_ys.push(a.y);
         }
+        local += c.count;
     }
     if tess_edges.len == 0 { return; }
     sort(tess_edges) { a, b => a.y0 < b.y0 };
@@ -911,6 +1006,10 @@ fn fill_bands(pts: const float2[:], contours: const Contour[:], rule: i64,
     tess_open.resize(0);
     tess_trap_of.resize(0);
     tess_trap_of.resize(tess_edges.len, -1);
+    if tess_fringing {
+        sort(tess_flats) { a, b => a.y < b.y };
+        tess_next_flat = 0;
+    }
     var work = 0;
     var next = 0;
     var k = 0;
@@ -970,34 +1069,77 @@ fn fill_bands(pts: const float2[:], contours: const Contour[:], rule: i64,
             ya = yb;
         }
     }
-    close_traps(tess_ys[tess_ys.len - 1], out, idx);
+    let last = tess_ys[tess_ys.len - 1];
+    if tess_fringing && tess_next_flat < tess_flats.len {
+        // The horizontal edges along the bottom: nothing below them.
+        open_spans_at(last);
+        tess_below.resize(0);
+        flats_at(last);
+    }
+    close_traps(last, out, idx);
 }
 
-// The band from ya's filled spans: each continues the open trapezoid of
-// the same two edges, or starts one; open trapezoids no span continued end
-// at ya. An edge is the left of at most one span in a band, so the open
-// trapezoid a span continues is found through its left edge
-// (tess_trap_of), not by searching them all.
+// The band from ya's filled spans: each continues the open trapezoid
+// of the same two edges, or starts one; open trapezoids no span continued
+// end at ya. An edge is the left of at most one span in a band, so the
+// open trapezoid a span continues is found through its left edge
+// (tess_trap_of), not by searching them all. A span that starts where the
+// one before ended (as where two contours meet edge to edge) goes on from
+// it, and one of no width is none: closer than tess_eps at the band's top
+// and bottom.
 fn band_spans(rule: i64, ya: f32, out: TessVertex[>..<]&, idx: u32[>..<]&) {
+    // A horizontal edge along the band's top: the spans above it, and
+    // below it as they come.
+    let flat_here = tess_fringing && tess_next_flat < tess_flats.len && tess_flats[tess_next_flat].y <= ya;
+    if flat_here {
+        open_spans_at(ya);
+        tess_below.resize(0);
+    }
     for &t in tess_open { t.seen = false; }
     var winding = 0;
     var left: i32 = -1;
+    var left_at = Crossing { 0.0, 0.0, 0, 0 };
+    // A span's end, until the next span's start shows whether it goes on.
+    var ending = false;
+    var end_at = Crossing { 0.0, 0.0, 0, 0 };
+    fn same_place(a: Crossing, b: Crossing) -> bool {
+        abs(a.xa - b.xa) <= tess_eps && abs(a.xb - b.xb) <= tess_eps
+    }
+    fn end_span(c: Crossing) {
+        let t = tess_trap_of[left];
+        if t >= 0 && tess_open[t].right == c.edge {
+            tess_open[t].seen = true;
+        } else {
+            tess_open.push(OpenTrap { left, c.edge, ya, true });
+            tess_trap_of[left] = (tess_open.len - 1) as i32;
+        }
+        if flat_here {
+            tess_below.push(left_at.xa);
+            tess_below.push(c.xa);
+        }
+    }
     for c in tess_band {
         let was = filled(winding, rule);
         winding += c.dir;
         let now = filled(winding, rule);
         if !was && now {
-            left = c.edge;
-        } else if was && !now {
-            let t = tess_trap_of[left];
-            if t >= 0 && tess_open[t].right == c.edge {
-                tess_open[t].seen = true;
+            if ending && same_place(end_at, c) {
+                ending = false;
             } else {
-                tess_open.push(OpenTrap { left, c.edge, ya, true });
-                tess_trap_of[left] = (tess_open.len - 1) as i32;
+                if ending {
+                    end_span(end_at);
+                    ending = false;
+                }
+                left = c.edge;
+                left_at = c;
             }
+        } else if was && !now && !same_place(left_at, c) {
+            ending = true;
+            end_at = c;
         }
     }
+    if ending { end_span(end_at); }
+    if flat_here { flats_at(ya); }
     // The ones not continued, out; the rest kept, in order, and found
     // where they are now.
     var w = 0;
@@ -1012,6 +1154,89 @@ fn band_spans(rule: i64, ya: f32, out: TessVertex[>..<]&, idx: u32[>..<]&) {
         }
     }
     tess_open.resize(w);
+}
+
+// The spans of the open trapezoids at y, in order, into tess_above: the
+// band before's, at its bottom.
+fn open_spans_at(y: f32) {
+    tess_pairs.resize(0);
+    for t in tess_open { tess_pairs.push(float2 { x_at(tess_edges[t.left], y), x_at(tess_edges[t.right], y) }); }
+    sort(tess_pairs) { a, b => a.x < b.x };
+    tess_above.resize(0);
+    for q in tess_pairs {
+        tess_above.push(q.x);
+        tess_above.push(q.y);
+    }
+}
+
+// The horizontal edges at y, between the spans above it (tess_above) and
+// below it (tess_below): an edge's stretches with fill on one side only.
+// A horizontal edge is at a band's top or the last band's bottom; one not
+// (an outline of no area, lying along a line) is left out.
+fn flats_at(y: f32) {
+    while tess_next_flat < tess_flats.len && tess_flats[tess_next_flat].y < y { tess_next_flat++; }
+    if tess_next_flat >= tess_flats.len || tess_flats[tess_next_flat].y != y { return; }
+    one_sided();
+    while tess_next_flat < tess_flats.len && tess_flats[tess_next_flat].y == y {
+        let f = tess_flats[tess_next_flat];
+        tess_next_flat++;
+        let lo = min(f.x0, f.x1);
+        let hi = max(f.x0, f.x1);
+        // The first stretch ending past lo.
+        var a = 0;
+        var b = tess_one_sided.len;
+        while a < b {
+            let m = (a + b) / 2;
+            if tess_one_sided[m].x1 <= lo { a = m + 1; } else { b = m; }
+        }
+        // Going +x, the edge's left (perp's side) is up.
+        let side_below: f32 = if f.x1 > f.x0 { -1.0 } else { 1.0 };
+        while a < tess_one_sided.len && tess_one_sided[a].x0 < hi {
+            let o = tess_one_sided[a];
+            a++;
+            let x0 = max(o.x0, lo);
+            let x1 = min(o.x1, hi);
+            if x1 - x0 <= tess_eps { continue; }
+            // Along the edge from f.x0, the ends exact.
+            var t0 = (x0 - f.x0) / (f.x1 - f.x0);
+            var t1 = (x1 - f.x0) / (f.x1 - f.x0);
+            if abs(x0 - f.x0) <= tess_eps { t0 = 0.0; } else if abs(x0 - f.x1) <= tess_eps { t0 = 1.0; }
+            if abs(x1 - f.x0) <= tess_eps { t1 = 0.0; } else if abs(x1 - f.x1) <= tess_eps { t1 = 1.0; }
+            tess_runs.push(FringeRun { f.edge, min(t0, t1), max(t0, t1), if o.below { side_below } else { -side_below } });
+        }
+    }
+}
+
+// Where the spans above a line (tess_above) and below it (tess_below)
+// differ: the stretches with fill on one side only, in order, into
+// tess_one_sided.
+fn one_sided() {
+    tess_one_sided.resize(0);
+    var i = 0;
+    var j = 0;
+    var in_above = false;
+    var in_below = false;
+    var x: f32 = 0.0;
+    while i < tess_above.len || j < tess_below.len {
+        let from_above = j >= tess_below.len || (i < tess_above.len && tess_above[i] <= tess_below[j]);
+        let nx = if from_above { tess_above[i] } else { tess_below[j] };
+        if in_above != in_below && nx > x {
+            let n = tess_one_sided.len;
+            if n > 0 && tess_one_sided[n - 1].x1 == x && tess_one_sided[n - 1].below == in_below {
+                tess_one_sided[n - 1].x1 = nx;
+            } else {
+                tess_one_sided.push(OneSided { x, nx, in_below });
+            }
+        }
+        if from_above {
+            in_above = !in_above;
+            i++;
+        } else {
+            in_below = !in_below;
+            j++;
+        }
+        x = nx;
+    }
 }
 
 fn close_traps(y: f32, out: TessVertex[>..<]&, idx: u32[>..<]&) {
@@ -1034,6 +1259,20 @@ fn emit_trap(t: OpenTrap, y: f32, out: TessVertex[>..<]&, idx: u32[>..<]&) {
     let d = add_vertex(out, float2 { rb, y }, 1.0);
     let e = add_vertex(out, float2 { lb, y }, 1.0);
     add_quad(idx, a, b, d, e);
+    if tess_fringing {
+        side_run(l, t.top, y, 1.0);
+        side_run(r, t.top, y, -1.0);
+    }
+}
+
+// A side of a trapezoid, from y0 to y1 along edge e, as a stretch of the
+// fill's edge along its contour edge, the fill toward +x (fill_x 1) or -x.
+fn side_run(e: Edge, y0: f32, y1: f32, fill_x: f32) {
+    let h = e.y1 - e.y0;
+    // The same expressions as the edge's own ends give exactly 0 and 1.
+    let ta = if e.dir > 0 { (y0 - e.y0) / h } else { (e.y1 - y0) / h };
+    let tb = if e.dir > 0 { (y1 - e.y0) / h } else { (e.y1 - y1) / h };
+    tess_runs.push(FringeRun { e.local, min(ta, tb), max(ta, tb), fill_x * e.dir });
 }
 
 // --- stroking --------------------------------------------------------------------------

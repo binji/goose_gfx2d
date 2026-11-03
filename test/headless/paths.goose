@@ -99,6 +99,38 @@ fn main() {
     };
     px = gfx::read_pixels(target);
     print("crossing: ", at(64, 64), " elsewhere ", at(30, 64), " ", at(64, 100), " at the join ", at(112, 64));
+    // Crossing on the diagonals, half a pixel over, so that pixel centers
+    // fall in the fringe all along its edges, those inside the crossing
+    // too (each arm's, through the other arm): every pixel there well
+    // inside the stroke is as bright as one well inside an arm far from
+    // it, with no faint lines along those edges; and its edges are
+    // antialiased.
+    gfx2d::draw_into(target, gfx2d::BLACK) {
+        gfx2d::polyline([float2 { 20.5, 20 }, float2 { 108.5, 108 }, float2 { 108.5, 20 }, float2 { 20.5, 108 }], 10,
+                        gfx2d::rgba(0xFFFFFF, 0.5));
+    };
+    px = gfx::read_pixels(target);
+    var lo = 255;
+    var hi = 0;
+    var inside = 0;
+    var partly = 0;
+    for y in W {
+        for x in W {
+            // Distances from the pixel's center to the two arms' lines.
+            let d1 = abs((x - y) - 0.5) / sqrt(2.0);
+            let d2 = abs((x + y) - 127.5) / sqrt(2.0);
+            let v = px[(y * W + x) * 4] as i64;
+            if v > 0 && v < 128 { partly++; }
+            let near = abs(x - 63.5) < 16 && abs(y - 63.5) < 16;
+            if near && (d1 < 4 || d2 < 4) {
+                lo = min(lo, v);
+                hi = max(hi, v);
+                inside++;
+            }
+        }
+    }
+    print("diagonal crossing: ", inside, " pixels well inside it, from ", lo, " to ", hi, "; far from it ", at(40, 40),
+          "; its edges antialiased ", partly > 200);
 
     // Paints on paths.
     gfx2d::draw_into(target, gfx2d::BLACK) {

@@ -31,6 +31,11 @@ arc_to after close: Move { vec2<f32> { 0.0, 0.0 } }, then a line to (15, 0) true
 convex fringe: ok
 general fringe: ok
 fringe outward: convex true, holed true, even-odd true, star true
+fringe inside the fill: pentagram 0 0, bow tie 0 0, squares side by side 0
+pentagram's fringe, as its outline's: ok
+pentagram's fringe, even-odd, as its points': ok
+bow tie's fringe, as its halves': ok
+squares side by side, fringe: ok
 contains: true false true false
 butt: ok
 square cap: ok
@@ -63,6 +68,7 @@ direct self-crossing: ok
 direct sharp zigzag: at least the union true
 mesh: 32 triangles, the same again true, the fill's area true
 mesh stroke: ok
+translucent stroke's fringe: true, inside it 0
 mesh at scale 2: true, scale 2.0; a hairline's alpha 0.25; drawn once where it crosses true
 zigzag in pieces: 7 groups; no overlap true, union true
 wave in pieces: 9 groups; no overlap true

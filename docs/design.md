@@ -383,12 +383,16 @@ Goose's namespaces design leaves for later).
   sweep has a work budget: a path that crosses itself millions of times
   is drawn in part, with a warning, instead of taking minutes or running
   out of memory. The trapezoids tile the fill exactly, and an
-  outward fringe half a pixel wide (alpha ½ to 0) is added along each
-  contour on the side away from the fill. The side is found by testing
-  the winding number just beside one edge, over the contours whose box
-  holds the test point (a closed contour winds no times about a point
-  outside its box), so a path of thousands of small contours pays for
-  the few around each, not all of them. So these fills come out about
+  outward fringe half a pixel wide (alpha ½ to 0) is added along the
+  fill's edge only: the stretches of the contours' edges with fill on one
+  side and none on the other. The sweep finds them as it goes: the edges
+  at the ends of each band's spans, with the side the fill is on, joined
+  band to band; and the horizontal edges, which make no band, where the
+  spans just above and just below them differ. Where two spans meet with
+  nothing between (two contours sharing an edge), neither end is an edge
+  of the fill. Where the fill's edge turns a corner of a contour, the
+  fringe ends on the corner's miter; where it turns at a crossing, onto
+  another edge, each end is square. So these fills come out about
   ⅛ px per unit of outline larger than exact, with slightly crisper edges
   than the analytic shapes.
 * **Stroke** (`stroke(path, width, paint)` or
@@ -429,12 +433,9 @@ Goose's namespaces design leaves for later).
 * **Polygons:** `polygon(points, paint)`, `triangle`, `quad`,
   `polyline(points, width, paint, cap, join)`, `polygon_outline`,
   `regular_polygon`, `star`.
-* **Known limitation.** Every edge of the outline gets a fringe, including
-  edges inside the fill: the inner parts of a path or stroke where it
-  crosses itself. With an opaque paint that's invisible. With a
-  translucent one, faint lines show where a stroke crosses itself. The fix
-  is to put the fringe only on the stretches of edges that are fill
-  boundaries, which the band sweep already finds (the edges at span ends).
+* **The fringe is on the fill's edge only**, not on the parts of the
+  outline inside the fill, where a path or a translucent stroke crosses
+  itself: there it would show as faint lines.
 * **SVG path data** (`svg_path`) and `warp` (every point of a path through
   a function) came with the Goose logo example. Elliptical arcs (A) came
   later, as cubics through the arc's rotation.
