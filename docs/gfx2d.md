@@ -334,22 +334,5 @@ is several times D3D12's: its uploads go through a translation layer.
 
 ## Follow-up work
 
-[future_work.md](future_work.md) lists features to add, as changes to
-make. Besides those:
-
-* **Batching:**
-  * shapes and paths in one pipeline, so they don't break each other's
-    batches (the UI scene makes 120 draw calls);
-  * a texture array for sprites from several sheets.
-* **goose_gfx:** reuse transfer buffers across uploads. It creates one per
-  call, which costs more than in proportion to its size on Intel's
-  driver.
-* **Paths:** a fringe only on the stretches of edges that are fill
-  boundaries (faint lines show inside a translucent stroke's
-  self-crossings); retained meshes kept on the GPU, in a buffer of
-  their own, rather than uploaded each frame.
-* **Text:** bitmap glyphs for pixel-art text; glow; HarfBuzz
-  shaping.
-* **Layers:** a color matrix filter; layer textures the size of their
-  contents (their passes are scissored to them already); scissor for
-  axis-aligned rectangle clips.
+[future_work.md](future_work.md) lists what is done and what is left, as
+changes to make, in the order they are worth doing.

@@ -4,8 +4,8 @@ Features to add, as a list of changes, each small enough to review as one
 commit. Each item says what is missing, what to change, and how to check
 it. Strike items out as they land.
 
-Some overlap the follow-ups at the end of [gfx2d.md](gfx2d.md) (bitmap
-glyphs); they are spelled out here.
+The first sections are the work so far, by area. [Next](#next-by-value)
+lists what is left, in the order it is worth doing.
 
 ## Paths
 
@@ -117,3 +117,226 @@ glyphs); they are spelled out here.
    the showcase ran in a window with Vulkan on Windows only. Still to do:
    macOS (Metal), an AMD GPU, a window with D3D12 (from the desktop
    session, not ssh) and in WSL2 (WSLg's display).
+
+## Next, by value
+
+What is left, ordered by what it is worth against what it costs: a
+visible defect first, then the draw-call and memory costs every program
+pays, then features with a cheap path through what is already built, and
+last the ones that need a lot for a few programs. Each says why it sits
+where it does.
+
+10. **A translucent stroke shows faint lines where it crosses itself.**
+    Every edge of a tessellated outline gets a fringe, including the
+    stretches inside the fill: where a translucent stroke crosses or
+    overlaps itself (`chart_translucent` in the benchmark; any chart with
+    translucent lines), its outline's inner edges draw their fringe over
+    the fill, as faint lines. The convex and band fills are exact; only
+    the fringe is wrong. *First because it is a defect a user sees, in a
+    common drawing, and the band sweep already knows the answer.*
+    *Change:* in `fill_triangles` (`path.goose`), fringe only the stretches
+    of edges that bound the fill. `fill_bands` finds them: an edge bounds
+    a span wherever it is the left or right side of a filled trapezoid.
+    Have it record, per edge, the y-ranges where it bounded a span and on
+    which side (a list of `{ edge, y0, y1, side }` in a tess array), and
+    build the fringe quads from those ranges instead of from whole edges,
+    the normal still `fringe_normal`'s at the ends and interpolated
+    between. Edges that bounded nothing (fully inside, or on both sides
+    filled) get none. The convex fill (`fill_convex`) is unchanged.
+    *Check:* `test/pure/path.goose`: for a bow tie, a pentagram under
+    NONZERO, and a translucent stroke's outline (`tessellate_stroke` with
+    `once`), no fringe vertex of coverage 0 lies inside the fill (tested
+    with `contains`), and the fringe's area is the fill boundary's length
+    times half a pixel; the existing area and outside-fringe tests still
+    pass. A headless test draws a half-transparent self-crossing stroke
+    and finds the crossing's pixels the same as the stroke's elsewhere.
+    `chart_translucent` not slower.
+
+11. **Shapes and paths break each other's batches.** Shapes are instances
+    pulled from a storage buffer by the `shape` pipeline; paths are
+    triangles from a vertex buffer by the `mesh` pipeline; a run of one
+    ends the other's batch, so a UI of panels with a chart each draws
+    twice per panel (`ui_scene`: 120 draw calls for 60 panels). *Second:
+    every mixed scene pays it, every frame, and nothing else in the
+    renderer is worth as much.*
+    *Change:* one pipeline that pulls both. Its vertex stream is a `u32`
+    reference per vertex, no attributes beyond it: for a shape, the
+    instance's index and which of its quad's (or ring's) corners this
+    vertex is; for a mesh, the index of a vertex in a mesh-vertex storage
+    buffer (the vertex buffer as it is today, bound as storage). The
+    vertex shader fetches from `Instances` or `MeshVertices` by the
+    reference's top bit and emits the same varyings as the two shaders
+    do today, with a flat kind telling the fragment shader which path to
+    take (`mesh.frag`'s body becomes a branch of `shape.frag`'s, uniform
+    per primitive). `Frame.base` goes, since references are absolute;
+    `SHAPE_QUAD`/`RING`/`INTERIOR` become corner codes in the reference.
+    `BATCH_SHAPES`, `RINGS` and `MESH` merge into one batch kind that
+    splits on blend, image, mask and, for meshes, clip (or move the mesh
+    clip into the mesh vertex, as the instance carries its own, so that
+    it splits on nothing shapes do not). `BATCH_SOLIDS` keeps its
+    pipeline (it exists to skip the fragment work). Uploads: a shape
+    costs six references (24 bytes) on top of its instance; a mesh the
+    same as today.
+    *Check:* `ui_scene` draws fall from 120 to a handful (the text's
+    glyph batches and the paths in one run); `circles` and `path_fills`
+    within 10% in `record`, `end` and `gpu`; every headless test and the
+    showcase's screenshots unchanged.
+
+12. **No color filter on a layer.** Grayscale, sepia, hue rotation, a
+    brightness or contrast change, or a tint of a whole group (a disabled
+    panel, a damaged sprite flashing) take a layer each in other
+    libraries and here take nothing: there is no way to run the layer's
+    colors through a matrix. *Third: an afternoon in the composite
+    shader, and a feature programs ask for early.*
+    *Change:* `LayerDesc.color_matrix: ColorMatrix` (a `gfx::mat4` plus
+    a `float4` offset, identity by default) applied in
+    `composite.frag` to the layer's straight-alpha color before opacity
+    and blending, alpha run through the matrix too so a matrix can fade.
+    Constructors in `color.goose`: `grayscale(amount)`, `sepia(amount)`,
+    `hue_rotate(radians)`, `saturate(k)`, `brightness(k)`, `contrast(k)`,
+    `tint_matrix(c)`, and `mul(a, b)` to chain them; the SVG `feColorMatrix`
+    numbers for grayscale and sepia, so results match browsers. An
+    identity matrix skips the multiply (a flag in the uniforms).
+    *Check:* `test/headless/layers.goose`: a red circle under `grayscale(1)`
+    comes out its Rec. 709 luminance, under `hue_rotate(2π/3)` green,
+    under a fading matrix at half alpha, and under the identity exactly
+    as without; pure tests that `mul` composes and `grayscale(0)` is the
+    identity.
+
+13. **No bitmap fonts, so pixel-art text has no way to be drawn.**
+    `gfx2d.md` tells pixel-art programs to use a sprite sheet for text,
+    and then leaves them to lay it out: coverage glyphs cut at half are
+    illegible a few pixels high. *Fourth: the pixel-art audience is a
+    main one for a library like this, and the layout code exists.*
+    *Change:* `bitmap_font(tex, cell_w, cell_h, chars) -> Font` in
+    `text.goose`: a sheet of equal cells read left to right, top to
+    bottom, one per character of `chars` (and `bitmap_font(tex, glyphs:
+    BitmapGlyph[])` with a rect and advance each, for proportional
+    sheets). A `FontEntry` gains a kind; `metrics_of`, `advance_of`,
+    `resolve_glyph` and `kern_of` answer from the cells (ascent the cell
+    height, no kerning, a missing character the fallback's or a blank),
+    so `measure_text`, `break_lines`, `glyph_positions`, `text_bounds`
+    and `byte_at` work unchanged. `text` draws a bitmap glyph as an image
+    instance of its cell, nearest-sampled, the size scaling the cell
+    (`size` is the cell height), on whole pixels when the transform is
+    whole. *Check:* a headless test under `pixel_canvas` with a 3x5 sheet
+    of digits: each glyph's cell lands exactly, `measure_text` is the
+    cells' width, alignment and wrapping work, a character not in the
+    sheet is blank; `examples/pixel_art.goose` draws its HUD with it.
+
+14. **No text glow.** An outline exists (`TextStyle.outline`); a glow (a
+    soft halo, for game titles, HUD text over a scene, focused labels)
+    does not, and a layer blur is a heavy way to get one. *Fifth: the
+    distance field gives it nearly free, within a limit worth stating.*
+    *Change:* `TextStyle.glow: f64` (its reach in pixels) and
+    `glow_color: Color`. `text` adds a second glyph instance under each
+    glyph with `FLAG_GLOW`, whose coverage in `shape.frag` is the
+    distance mapped from 1 at the edge to 0 at the reach (a smoothstep),
+    its quad grown by the reach. The field reaches `GLYPH_PAD` texels at
+    the 48 px em, so a glow is exact to an eighth of an em (4 px at 32
+    px) and is clamped there; past it, rasterize the glyph with a wider
+    pad into a slot keyed by the pad, or say in the docs that larger
+    glows are a layer with a blur. Small (coverage) glyphs draw a glow
+    from the distance glyph at their size instead. *Check:* a headless
+    test that a glowing glyph's pixels fall off monotonically from the
+    edge to the reach and are untouched beyond it, the glyph's own
+    pixels the text color; `text_labels` with a glow within twice its
+    time.
+
+15. **Every layer in a frame holds a texture the size of the target.**
+    A layer's texture comes from the pool for the whole frame (`pooled`
+    marks it used until the next frame begins), so a frame with 20 small
+    layers keeps 20 textures of 1920x1080x4 bytes, 166 MB, for the cards
+    in `small_layers`; and the pool keeps them for eight frames. Clearing
+    and compositing are already scissored, so the time is right; the
+    memory is not. *Sixth: a real cost for a UI of many cards, but a
+    change through the pass structure.*
+    *Change:* two parts. First, hand a layer's texture back to the pool
+    when its composite is recorded (`used = false` after the last pass
+    that reads it), so sequential layers share one texture: that alone
+    takes `small_layers` to a few textures and is a dozen lines. Second,
+    size the texture to its contents: a layer's bounds are known when its
+    block closes, before anything is uploaded, so `layer` can pick the
+    pass's target then, sized to the drawn bounds (grown by the blur's
+    reach, rounded up to 64) and give the pass an origin. `Frame` gets
+    the origin, subtracted in the vertex shaders; `clip_coverage` and the
+    paints that use `gl_FragCoord` add it back; the composite samples the
+    layer from the origin. Nested layers and masks (`clip_path`) compose
+    the same way. *Check:* `stats()` gains the pool's bytes; `layers`,
+    `small_layers` and `blur` show a fraction of today's; every headless
+    layer, clip and blur test unchanged, including a layer under a
+    rotated clip and a blurred layer at the target's edge.
+
+16. **Sprites from several sheets alternate draw calls.** A batch is one
+    image, so sprites drawn in depth order from two sheets take a draw
+    call each (`sprites_alternating`: 2,000 draws for 2,000 sprites). A
+    game with a tileset, a character sheet and an effects sheet pays it
+    all frame. *Seventh: it matters to one kind of program, and that
+    program can pack its sheets into one texture itself today.*
+    *Change:* a `SpriteAtlas` that packs textures the program adds into
+    one pooled texture, shelf-packed as the glyph atlas is (`pack` in
+    `text.goose`, shared), copied in with the blur pipeline's copy pass;
+    `atlas_add(atlas, tex) -> Rect`, and `image(atlas, rect, …)` is the
+    plain `image` with that source rect. No shader change, any sizes.
+    A texture array (`gfx::texture_array`, a layer per sheet of one
+    size, `sampler2DArray` as a second image binding and a layer index
+    in the paint) would avoid the copy and the packing's waste; the
+    atlas is simpler and serves more cases, and sheets of one size can
+    be packed losslessly. *Check:* `sprites_alternating` with its two
+    sheets in an atlas: 1 draw call; a headless test that an atlased
+    sprite's pixels match the plain image's, and that an atlas that fills
+    says so and keeps drawing from what it holds.
+
+17. **A retained mesh is uploaded every frame.** `tessellate` makes a
+    `Mesh` once, but `draw(mesh)` transforms every vertex on the CPU and
+    writes it into the frame's vertex buffer again (`big_path_retained`:
+    1 MB a frame for 20,000 triangles). A map or a large static drawing
+    pays record and upload time in proportion to its size, every frame.
+    *Eighth: the CPU side is already fast (0.06 ms for that mesh); the
+    gain is upload bandwidth, for programs with large static geometry.*
+    *Change:* `upload(mesh) -> GpuMesh` putting the vertices and indices
+    in buffers of their own, and `draw(GpuMesh, paint)` as a batch kind
+    that binds them and pushes the draw's transform, color, paint index
+    and alpha in a uniform block (the vertex shader applies the transform;
+    the fragment shader multiplies the vertex color by the uniform's).
+    The fringe stays at the mesh's own scale, as `draw(mesh)`'s does. The
+    one-pipeline change (11) makes this a reference range into another
+    storage buffer rather than a new pipeline. `release(GpuMesh)`.
+    *Check:* `big_path_retained` as a `GpuMesh` uploads 0 bytes and its
+    `end` drops; a headless test that `draw(GpuMesh)` under a transform
+    matches `draw(mesh)` pixel for pixel.
+
+18. **Rectangle clips go through the shader.** An axis-aligned
+    `clip_rect` is a clip-chain entry evaluated per fragment; a hardware
+    scissor would discard the pixels outside before the fragment shader
+    runs. *Ninth, and only in part: the chain is cheap, the shape batches
+    carry their clip per instance so a scissor (per draw) would split
+    them (`clips`: 100 clips in 1 draw today), and the scissor has no
+    antialiasing at fractional edges. It wins only where most of what is
+    drawn lies outside: a scrolled list.*
+    *Change:* keep the chain, and add the scissor as an optimization a
+    batch opts into: when a `clip_rect` is axis-aligned on whole pixels
+    (or antialiasing is off) and is the only clip, mesh batches under it
+    (which already split per clip) get a scissor instead of a chain
+    entry, and shape batches get one when the block's instances are all
+    under the same clip. *Check:* a new benchmark of a list ten times
+    taller than its clip, scrolled; `clips` still 1 draw call; the clip
+    tests unchanged.
+
+19. **No complex-script shaping.** Text is laid out glyph by glyph with
+    pair kerning: Arabic, Devanagari, Thai, and ligatures and contextual
+    forms in any script come out wrong. *Last: HarfBuzz is a large C++
+    dependency, the API has to grow runs and bidi, and most of this
+    library's programs draw Latin, which is right already.*
+    *Change:* `src/text/shape.c` over HarfBuzz (fetched by CMake, built
+    as a static library, behind an option off by default), shaping a run
+    into glyph ids, advances and offsets that `layout` places instead of
+    `each_glyph`'s; line breaking from the shaped runs' cluster
+    boundaries; and bidi (FriBidi, or HarfBuzz's own) for mixed direction.
+    *Check:* pure tests shaping an Arabic word into its joined forms and
+    an "fi" ligature in a font that has it, with the layout API's
+    positions agreeing with the drawn glyphs.
+
+~~**goose_gfx creates a transfer buffer per upload.**~~ Done in goose_gfx:
+uploads up to 4 MB go through one upload buffer kept for the device's
+life, mapped with cycling (`gfx_staging_map` in `gfx_resources.c`).

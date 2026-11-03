@@ -788,7 +788,7 @@ all of it is built but the sprite atlas.
 1. **Images and sprites**: source rectangles, flipping, tinting,
    `nine_slice` for UI panels, and a `SpriteAtlas` that packs many small
    images into one texture so that they share a batch (the atlas is not
-   built; a texture array for sprites is in gfx2d.md's follow-ups).
+   built; it is item 16 of [future_work.md](future_work.md)).
 2. **Box shadows and blur**: the analytic rounded-rectangle shadow, plus
    layer blur for anything else.
 3. **Dashed lines and polylines** with joins, and **Bézier curves** via
