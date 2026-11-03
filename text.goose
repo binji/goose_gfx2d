@@ -328,7 +328,7 @@ fn rasterize(f: Font, glyph: i32, size: u64, info: GlyphBitmap&) -> bool {
         let ok = if size == 0 {
             glyph_sdf(f, glyph, BASE_SIZE / em, GLYPH_PAD, GLYPH_ON_EDGE, GLYPH_DIST_SCALE, sdf_scratch, info)
         } else {
-            glyph_coverage(f, glyph, (size as f32) / (SIZE_STEPS as f32) / em, sdf_scratch, info)
+            glyph_coverage(f, glyph, (size as f32) / SIZE_STEPS / em, sdf_scratch, info)
         };
         if ok || info.w * info.h <= sdf_scratch.len { return ok; }
         sdf_scratch.resize(info.w * info.h, 0);

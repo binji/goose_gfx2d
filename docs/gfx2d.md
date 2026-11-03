@@ -348,7 +348,7 @@ make. Besides those:
   boundaries (faint lines show inside a translucent stroke's
   self-crossings); retained meshes kept on the GPU, in a buffer of
   their own, rather than uploaded each frame.
-* **Text:** bitmap glyphs for small and pixel-art text; glow; HarfBuzz
+* **Text:** bitmap glyphs for pixel-art text; glow; HarfBuzz
   shaping.
 * **Layers:** a color matrix filter; layer textures the size of their
   contents (their passes are scissored to them already); scissor for
