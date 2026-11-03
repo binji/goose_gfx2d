@@ -81,4 +81,7 @@ where it shows:
 
 Numbers depend on the machine (`results.md` records it) and are for
 comparing gfx2d with itself over time: before and after a change, on the
-same machine.
+same machine. `results-windows-d3d12.md`, `results-windows-vulkan.md` and
+`results-wsl-dzn.md` are one run each on another machine (an RTX 3070 Ti
+under Windows 11, with D3D12, with Vulkan, and in WSL2 through Mesa's dzn),
+from the platform testing in [gfx2d.md](../docs/gfx2d.md#platforms-tested).

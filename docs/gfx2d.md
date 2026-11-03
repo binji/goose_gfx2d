@@ -319,11 +319,18 @@ python bench/run_bench.py --goose …                       # bench/results.md
 
 ### Platforms tested
 
-| | Linux (Manjaro, Intel UHD 620, Mesa 26 Vulkan) | Windows | macOS |
-|---|---|---|---|
-| tests, headless | yes: JIT; showcase JIT and gcc AOT, screenshots identical | not run | not run |
-| benchmarks | yes, AOT (`bench/results.md`) | not run | not run |
-| showcase in a window | not run | not run | not run |
+| | Linux (Manjaro, Intel UHD 620, Mesa 26 Vulkan) | Windows 11 (RTX 3070 Ti, D3D12) | Windows 11 (RTX 3070 Ti, Vulkan) | Linux in WSL2 (Arch, RTX 3070 Ti, Mesa's dzn Vulkan over D3D12) | macOS |
+|---|---|---|---|---|---|
+| tests, headless | yes: JIT; showcase JIT and gcc AOT, screenshots identical | yes: JIT; showcase JIT and AOT, screenshots identical | yes, as D3D12 | yes, as Manjaro | not run |
+| showcase across platforms | | the three RTX 3070 Ti screenshots are identical (mean difference 0/255) | | | |
+| benchmarks | yes, AOT (`bench/results.md`) | yes, AOT (`bench/results-windows-d3d12.md`) | yes, AOT (`bench/results-windows-vulkan.md`) | yes, AOT (`bench/results-wsl-dzn.md`) | not run |
+| showcase in a window | not run | not run: an ssh session has no desktop, so there is no swapchain | yes, JIT and AOT, over ssh | not run: SDL finds no video device (WSLg's Wayland needs libxkbcommon, its X11 is not reachable) | not run |
+
+The `SDL_GPU_DRIVER` environment variable picks the backend (`vulkan`,
+`direct3d12`, `metal`); SDL's default on Windows is D3D12. The RTX 3070 Ti
+numbers were taken while another CPU-heavy job ran on the machine, so
+compare them with each other more than with the Intel ones. dzn's `end`
+is several times D3D12's: its uploads go through a translation layer.
 
 ## Follow-up work
 

@@ -111,3 +111,9 @@ glyphs); they are spelled out here.
    NVIDIA GPU; fix what differs, and fill in the table. *Check:* the
    table, and the showcase's screenshots matching across platforms within
    a tolerance.
+   *So far:* Windows 11 on an RTX 3070 Ti, with D3D12 and with Vulkan, and
+   Arch Linux in WSL2 on it through Mesa's dzn: tests, the headless
+   showcase (screenshots identical across the three) and benchmarks pass;
+   the showcase ran in a window with Vulkan on Windows only. Still to do:
+   macOS (Metal), an AMD GPU, a window with D3D12 (from the desktop
+   session, not ssh) and in WSL2 (WSLg's display).
