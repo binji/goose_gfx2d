@@ -155,6 +155,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `text_bounds(x, y, s, style) -> Rect` | the box `text(x, y, s, style, …)` draws in, alignment and baseline applied |
 | `byte_at(x, y, s, style, p) -> i64` | the caret nearest a point: the byte offset it goes before, 0 to `s.len` |
 | `load_font(path) -> Font, bool`, `font_from_memory(bytes, index)`, `release(font)` | TrueType or OpenType fonts |
+| `bitmap_font(sheet, cell_w, cell_h, chars) -> Font`, `bitmap_font(sheet, glyphs)`, `struct BitmapGlyph { ch, x, y, w, h, advance, top }` | pixel-art fonts from a sprite sheet: equal cells read left to right and top to bottom, one per character, or glyphs placed one by one for a proportional font. The size is the cell height (a texel a pixel), drawn nearest on whole pixels; every layout call works on them, and a missing character is the fallback's or a blank |
 | `default_font()`, `set_default_font(f)`, `add_fallback(f, other)` | the built-in Inter (Latin), and chains of fonts for other characters |
 | `font_ascent`, `font_descent`, `font_line_height` | vertical metrics at a size |
 
@@ -176,8 +177,9 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `pixel_canvas_fit(w, h) -> Affine`, `to_canvas(p, w, h)` | where the canvas lands, and the mouse in its pixels |
 
 Text a few pixels high, drawn hard-edged (its coverage cut at half), isn't
-legible. Draw a HUD at the window's resolution outside the canvas, or use
-a bitmap font from a sprite sheet.
+legible. In a canvas, draw it in a bitmap font (`bitmap_font`), as
+`examples/pixel_art.goose` draws its HUD, or draw it at the window's
+resolution outside the canvas.
 
 ### Colors (`color.goose`)
 

@@ -1,0 +1,10 @@
+each cell under pixel_canvas: 0 pixels wrong, 2 draws
+measure: 16.0 x 6.0; ascent 6.0 descent 0.0 at 12 32.0
+scaled 2x in the target: 0 pixels wrong
+aligned, on the baseline and wrapped: 0 pixels wrong; 2 rows, 20.0 wide
+missing: 0 pixels wrong, measured 12.0
+proportional: 8.0 wide, 9.0 with a space of half its height, 5.0 high
+fallback: ink past the cell true, wider than one true
+gradient: dark at the left true, bright at the right true
+text_glyphs, the 2 moved down 3 and red: 0 pixels wrong
+after a release: 0 pixels wrong, 11 glyphs kept

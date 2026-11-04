@@ -65,8 +65,11 @@ extern fn glyph_coverage(f: Font, glyph: i32, scale: f32, out: u8[:],
 
 // --- fonts -------------------------------------------------------------------------------
 
-// What gfx2d knows of a loaded font.
-struct FontEntry { font: Font, metrics: FontMetrics, fallback: Font }
+// What gfx2d knows of a loaded font. A bitmap font's sheet is its texture,
+// its glyphs bitmap_glyphs[first..first + count] (glyph i + 1 is the i-th;
+// 0 is a blank `blank` texels wide), and its metrics are in texels.
+struct FontEntry { font: Font, metrics: FontMetrics, fallback: Font, sheet: gfx::Texture = gfx::Texture { 0 },
+                   first: i64 = 0, count: i64 = 0, blank: i32 = 0 }
 var font_entries: FontEntry[>..<] = [];
 var default_font_handle = Font { 0 };
 var builtin_font = Font { 0 };
@@ -130,8 +133,16 @@ fn add_fallback(f: Font, fallback: Font) {
 }
 
 // Frees the font. Glyphs of it already in the atlas stay until it fills.
+// A bitmap font's sheet is the program's, and stays.
 fn release(f: Font) {
     let i = entry_of(f);
+    if i >= 0 && is_bitmap(f) {
+        // Its glyphs out, and the later fonts' moved down over them.
+        let e = font_entries[i];
+        for j in e.first..bitmap_glyphs.len - e.count { bitmap_glyphs[j] = bitmap_glyphs[j + e.count]; }
+        bitmap_glyphs.resize(bitmap_glyphs.len - e.count);
+        for &o in font_entries { if o.first > e.first { o.first -= e.count; } }
+    }
     if i >= 0 {
         // Its entry out (the last one takes its place), so that no entry
         // answers to a zero handle.
@@ -141,7 +152,7 @@ fn release(f: Font) {
     }
     if default_font_handle == f { default_font_handle = Font { 0 }; }
     reset_font_caches();
-    font_release(f);
+    if !is_bitmap(f) { font_release(f); }
 }
 
 fn metrics_of(f: Font) -> FontMetrics {
@@ -164,6 +175,90 @@ fn font_descent(f: Font, size: f64) -> f64 {
 fn font_line_height(f: Font, size: f64) -> f64 {
     let m = metrics_of(f);
     (m.ascent - m.descent + m.line_gap) * size / m.units_per_em
+}
+
+// --- bitmap fonts ----------------------------------------------------------------------
+
+// A glyph of a bitmap font: the character it is, the texels of the sheet it
+// is (x, y, w, h), how far the pen moves after it (0: w), and how far below
+// the line's top it is drawn.
+struct BitmapGlyph { ch: u32, x: i32, y: i32, w: i32, h: i32, advance: i32 = 0, top: i32 = 0 }
+var bitmap_glyphs: BitmapGlyph[>..<] = [];
+var bitmap_fonts_made: u32 = 0;
+// Bitmap fonts' handles have this bit, the C layer's never do.
+let BITMAP_FONT: u32 = 0x40000000;
+
+fn is_bitmap(f: Font) -> bool { f.id & BITMAP_FONT != 0 }
+
+// A font drawn from a sprite sheet, for pixel-art text: `sheet` cut into
+// cells of cell_w x cell_h texels, read left to right and top to bottom, one
+// for each character of `chars` (UTF-8), each as wide as its cell. Its size
+// is the cell height: text at size cell_h draws a texel a pixel, at twice
+// that two. A character not in it is its fallback's (add_fallback), or a
+// blank cell. The sheet is the program's, and must outlive the font.
+//   let digits = gfx2d::bitmap_font(sheet, 4, 6, "0123456789:");
+//   gfx2d::text(2, 2, str(score), gfx2d::TextStyle { font: digits, size: 6 }, gfx2d::WHITE);
+fn bitmap_font(sheet: gfx::Texture, cell_w: i64, cell_h: i64, chars: const u8[:]) -> Font {
+    let cols = max(gfx::texture_info(sheet).width / max(cell_w, 1), 1);
+    var glyphs: BitmapGlyph[>..] = [];
+    var i = 0;
+    while i < chars.len {
+        let cp, next = decode_utf8(chars, i);
+        i = next;
+        let n = glyphs.len;
+        glyphs.push(BitmapGlyph { cp, ((n % cols) * cell_w) as i32, ((n / cols) * cell_h) as i32,
+                                  cell_w as i32, cell_h as i32 });
+    }
+    bitmap_font(sheet, glyphs, cell_w, cell_h)
+}
+// One from glyphs placed in the sheet as they are, for a proportional font:
+// its size the height they reach (the most of top + h). A character it
+// lacks is a blank as wide as a space if it has one, and half its height
+// if not.
+fn bitmap_font(sheet: gfx::Texture, glyphs: const BitmapGlyph[:]) -> Font {
+    var height = 1;
+    var blank = -1;
+    for g in glyphs {
+        height = max(height, g.top + g.h);
+        if g.ch == ' ' { blank = (if g.advance > 0 { g.advance } else { g.w }) as i64; }
+    }
+    bitmap_font(sheet, glyphs, if blank >= 0 { blank } else { (height + 1) / 2 }, height)
+}
+fn bitmap_font(sheet: gfx::Texture, glyphs: const BitmapGlyph[:], blank: i64, height: i64) -> Font {
+    bitmap_fonts_made++;
+    let f = Font { BITMAP_FONT | bitmap_fonts_made };
+    let first = bitmap_glyphs.len;
+    for g in glyphs {
+        var b = g;
+        if b.advance <= 0 { b.advance = b.w; }
+        bitmap_glyphs.push(b);
+    }
+    font_entries.push(FontEntry { font: f, metrics: FontMetrics { height as i32, height as i32, 0, 0 },
+                                  fallback: Font { 0 }, sheet: sheet, first: first, count: glyphs.len,
+                                  blank: blank as i32 });
+    f
+}
+
+// The glyph of f for a character, 0 if it has none.
+fn glyph_of(f: Font, cp: u32) -> i32 {
+    guard is_bitmap(f) else { return glyph_index(f, cp); }
+    let i = entry_of(f);
+    if i < 0 { return 0; }
+    let e = font_entries[i];
+    for j in e.count {
+        if bitmap_glyphs[e.first + j].ch == cp { return (j + 1) as i32; }
+    }
+    0
+}
+
+// The sheet and glyph of a bitmap font's glyph: glyph 0, or one of a font
+// released, is a blank (w 0) of the blank's advance.
+fn bitmap_glyph(f: Font, glyph: i32) -> gfx::Texture, BitmapGlyph {
+    let i = entry_of(f);
+    if i < 0 { return gfx::Texture { 0 }, BitmapGlyph { 0, 0, 0, 0, 0 }; }
+    let e = font_entries[i];
+    if glyph <= 0 || glyph > e.count { return e.sheet, BitmapGlyph { 0, 0, 0, 0, 0, e.blank }; }
+    return e.sheet, bitmap_glyphs[e.first + glyph - 1];
 }
 
 // --- the glyph atlas ---------------------------------------------------------------------
@@ -522,7 +617,7 @@ fn resolve_glyph_slow(f: Font, cp: u32) -> Font, i32 {
     var at = f;
     var steps = 0;
     while at.id != 0 && steps < 16 {
-        let g = glyph_index(at, cp);
+        let g = glyph_of(at, cp);
         if g != 0 { return at, g; }
         let i = entry_of(at);
         if i < 0 { break; }
@@ -533,6 +628,10 @@ fn resolve_glyph_slow(f: Font, cp: u32) -> Font, i32 {
 }
 
 fn advance_of(f: Font, glyph: i32) -> i32 {
+    if is_bitmap(f) {
+        let sheet, g = bitmap_glyph(f, glyph);
+        return g.advance;
+    }
     var gm = GlyphMetrics { 0, 0, 0, 0, 0, 0 };
     glyph_info_into(f, glyph, gm);
     gm.advance
@@ -543,7 +642,7 @@ fn kern_of(f: Font, g1: i32, g2: i32) -> i32 {
     let key = ((f.id as u64) << 32) | ((g1 as u32 as u64) << 16) | (g2 as u32 as u64) + 1;
     let found = cache_find(kern_keys, key);
     if found >= 0 { return (kern_vals[found] as u32) as! i32; }
-    let k = kern(f, g1, g2);
+    let k = if is_bitmap(f) { 0 } else { kern(f, g1, g2) };
     cache_insert(kern_keys, kern_vals, kern_count, key, k as u32);
     k
 }
@@ -783,7 +882,7 @@ fn text(x: f64, y: f64, s: const u8[:], size: f64, c) {
 
 // s at (x, y) as `style` lays it out, painted with a Color or a Paint.
 fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
-    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2 => add(KIND_GLYPH, flags, local, g1, g2, c); };
+    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2, sheet => add_glyph(flags, local, g1, g2, sheet, c); };
 }
 
 // A glyph text_glyphs is about to draw, and what its block may change:
@@ -805,7 +904,7 @@ struct GlyphEdit {
 // changes move only what is drawn.
 //   gfx2d::text_glyphs(x, y, s, style, ink) { g => g.offset.y = sin(t * 4.0 + g.byte * 0.5) * 3.0; };
 fn text_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle, c: Color) {
-    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2 =>
+    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2, sheet =>
         var e = GlyphEdit { byte: byte, line: line, color: c, .. };
         F(&e);
         var m = local;
@@ -816,13 +915,57 @@ fn text_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle, c: Color) {
             m = mul(translation(cx + e.offset.x, cy + e.offset.y),
                     mul(rotation(e.turn), mul(scaling(e.scale), mul(translation(-cx, -cy), local))));
         }
-        add(KIND_GLYPH, flags, m, g1, g2, e.color);
+        add_glyph(flags, m, g1, g2, sheet, e.color);
     };
 }
 
+// A glyph's quad added: from the atlas, or with a sheet, a bitmap font's
+// cell as an image of it, nearest-sampled (g1 its half size and g2 its
+// texels, local placing it).
+fn add_glyph(flags: u32, local: Affine, g1: float4, g2: float4, sheet: gfx::Texture, c) {
+    if sheet.id == 0 {
+        add(KIND_GLYPH, flags, local, g1, g2, c);
+        return;
+    }
+    add(KIND_RECT, 0, local, g1, no_radii(), cell_paint(sheet, local, g1, g2, c));
+}
+// A Color places the cell in the glyph's own space, in texels, as
+// text_glyphs moves and turns it; a Paint in the space the text is drawn
+// in, where its gradient is.
+fn cell_paint(sheet: gfx::Texture, local: Affine, g1: float4, g2: float4, c: Color) -> Paint {
+    image_paint(sheet, rect_of(0, 0, 2.0 * g1.x, 2.0 * g1.y), Rect { g2.x, g2.y, g2.z, g2.w }, true, FILTER_NEAREST, c)
+}
+fn cell_paint(sheet: gfx::Texture, local: Affine, g1: float4, g2: float4, c: Paint) -> Paint {
+    image_paint(sheet, rect_of(local.tx - g1.x * local.a, local.ty - g1.y * local.d, 2.0 * g1.x * local.a,
+                               2.0 * g1.y * local.d), Rect { g2.x, g2.y, g2.z, g2.w }, true, FILTER_NEAREST, c)
+}
+
+// A bitmap font's glyph placed on a line whose pen x 0 is at `left` and
+// whose baseline is at `baseline`: its cell, a texel a pixel at the font's
+// height and scaled by the size over it, its top the line's top (the
+// baseline less the font's ascent) and its pen on whole pixels where the
+// transform is plain. No sheet for a blank.
+fn bitmap_quad(p: PlacedGlyph, left: f64, baseline: f64, style: TextStyle, m: Affine,
+               plain: bool) -> gfx::Texture, Affine, float4, float4 {
+    let sheet, g = bitmap_glyph(p.font, p.glyph);
+    if g.w <= 0 || g.h <= 0 { return gfx::Texture { 0 }, IDENTITY, float4_0, float4_0; }
+    let met = metrics_of(p.font);
+    let k = style.size / met.units_per_em;
+    var pen = left + p.x;
+    var top = baseline - met.ascent * k;
+    if plain {
+        pen = (round(pen * m.a + m.tx) - m.tx) / m.a;
+        top = (round(top * m.a + m.ty) - m.ty) / m.a;
+    }
+    let hw = g.w * 0.5;
+    let hh = g.h * 0.5;
+    let local = mul(translation(pen + hw * k, top + (g.top + hh) * k), scaling(k));
+    return sheet, local, geom(hw, hh, 0.0, 0.0), geom(g.x, g.y, g.w, g.h);
+}
+
 // Each glyph of s as text draws it: where its character starts in s, its
-// line, and its quad (its transform, flags and two geometry words), for the
-// block to add.
+// line, and its quad (its transform, flags, two geometry words, and a
+// bitmap font's sheet, or none), for the block to add.
 fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
     guard drawing();
     let f = style_font(style);
@@ -849,6 +992,11 @@ fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
             // space the text is drawn in.
             let base_px = round(line_y * m.a + m.ty);
             for p in placed_glyphs[l.first..l.end] {
+                if is_bitmap(p.font) {
+                    let sheet, local, g1, g2 = bitmap_quad(p, left, line_y, style, m, plain);
+                    if sheet.id != 0 { F(p.byte, li, local, 0 as u32, g1, g2, sheet); }
+                    continue;
+                }
                 let slot = glyph_slot(p.font, p.glyph, size_steps);
                 if slot.w > 0 {
                     let hw = slot.w * 0.5;
@@ -856,13 +1004,19 @@ fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
                     let cx = round((left + p.x) * m.a + m.tx) + slot.xoff + hw;
                     let cy = base_px + slot.yoff + hh;
                     let local = mul(translation((cx - m.tx) / m.a, (cy - m.ty) / m.a), scaling(1.0 / m.a));
-                    F(p.byte, li, local, FLAG_COVERAGE, geom(hw, hh, 0.0, 0.0), geom(slot.x, slot.y, slot.w, slot.h));
+                    F(p.byte, li, local, FLAG_COVERAGE, geom(hw, hh, 0.0, 0.0), geom(slot.x, slot.y, slot.w, slot.h),
+                      gfx::Texture { 0 });
                 }
             }
             baseline += lh;
             continue;
         }
         for p in placed_glyphs[l.first..l.end] {
+            if is_bitmap(p.font) {
+                let sheet, local, g1, g2 = bitmap_quad(p, left, line_y, style, m, plain);
+                if sheet.id != 0 { F(p.byte, li, local, 0 as u32, g1, g2, sheet); }
+                continue;
+            }
             let slot = glyph_slot(p.font, p.glyph);
             if slot.w > 0 {
                 let hw = slot.w * 0.5;
@@ -871,7 +1025,7 @@ fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
                                 scaling(k));
                 F(p.byte, li, local, if stroke { FLAG_STROKE } else { 0 },
                   geom(hw, hh, if stroke { (style.outline as f32) / k } else { 0.0 }, 0.0),
-                  geom(slot.x, slot.y, slot.w, slot.h));
+                  geom(slot.x, slot.y, slot.w, slot.h), gfx::Texture { 0 });
             }
         }
         baseline += lh;

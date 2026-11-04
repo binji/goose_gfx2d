@@ -510,6 +510,24 @@ width, which avoids the flicker that sub-pixel strokes cause.
     don't name one.
   * `add_fallback(font, other)` chains fonts for characters a font lacks.
   * `release(font)` frees a font.
+  * `bitmap_font(sheet, cell_w, cell_h, chars)` makes a font of a sprite
+    sheet's cells, one per character, read left to right and top to
+    bottom; `bitmap_font(sheet, glyphs)` of glyphs placed one by one
+    (`BitmapGlyph { ch, x, y, w, h, advance, top }`), for a proportional
+    one. Its handle has bit 30 set, which the C layer's never do, and its
+    entry holds the sheet and its glyphs' range in one array of them. Its
+    metrics are in texels: the em, the ascent and the line height are the
+    cell height (the most of top + h), the descent 0, and it has no
+    kerning; a character it lacks is its fallback's, or a blank a cell
+    wide (a space's width, or half the height, for a proportional one).
+    So layout, measuring, wrapping, `glyph_positions` and `byte_at` work
+    on it unchanged. `text` draws each glyph as an image of its cell
+    (`KIND_RECT`, nearest), the size scaling it, the pen and the line's
+    top on whole pixels when the transform is only a scale and a move; a
+    Color tint places the cell in the glyph's own space, so `text_glyphs`
+    moves and turns it, and a Paint in the text's space, where its
+    gradient is. An outline isn't drawn for it. Text mixing it and a
+    TrueType fallback alternates textures, so batches.
 
   A font is a handle, and size is a parameter at draw time, not a property
   of the font.
@@ -861,7 +879,8 @@ all of it is built but the sprite atlas.
 4. **Text** (done): the stb_truetype layer, the vendored Inter subset, the
    SDF atlas, measuring and layout (alignment, baselines, wrapping,
    kerning, fallbacks), outlines, the API check, and `examples/text.goose`.
-   Glow and a bitmap mode for small text are left for later.
+   Glow was left for later; small text from coverage glyphs, and bitmap
+   fonts for pixel art, came after.
 5. **Clip and layers** (done): analytic and path clips, layers with group
    opacity, every blend mode, blur and drop shadows, `box_shadow`,
    multisampled frames, and `examples/layers.goose`.

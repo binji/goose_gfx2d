@@ -1,7 +1,7 @@
 // gfx2d's pixel-art tools: a 160 x 90 canvas scaled up by whole numbers to
 // the window, a camera that follows a character over a tile map, a sprite
 // drawn nearest, and the tile under the mouse found through the canvas and
-// the camera.
+// the camera, with a HUD in a bitmap font.
 //
 //   goose examples/pixel_art.goose
 //   goose examples/pixel_art.goose -- --frames 60 --screenshot pixel_art.png
@@ -58,6 +58,25 @@ fn main() {
         }
     }
     gfx::update_texture(sprite, data);
+    // A 3 x 5 font in 4 x 6 cells, eight to a row of its sheet, the same way.
+    let chars = "0123456789,-TILE";
+    let glyphs = ["111101101101111", "010110010010111", "111001111100111", "111001111001111", "101101111001001",
+                  "111100111001111", "111100111101111", "111001001001001", "111101111101111", "111101111001111",
+                  "000000000010100", "000000111000000", "111010010010010", "111010010010111", "100100100100111",
+                  "111100110100111"];
+    let sheet = gfx::texture2d(32, 12);
+    var texels: u8[>..] = [];
+    texels.resize(32 * 12 * 4, 0);
+    for bits, g in glyphs {
+        for k in 15 {
+            if bits[k] == '1' {
+                let at = (((g / 8) * 6 + k / 3) * 32 + (g % 8) * 4 + k % 3) * 4;
+                for c in 4 { texels[at + c] = 255; }
+            }
+        }
+    }
+    gfx::update_texture(sheet, texels);
+    let hud = gfx2d::TextStyle { font: gfx2d::bitmap_font(sheet, 4, 6, chars), size: 6 };
 
     var hero = float2 { 40, 40 };
     var drawn = 0;
@@ -104,13 +123,13 @@ fn main() {
                     }
                     gfx2d::image(sprite, round(hero.x) - 4, round(hero.y) - 4);
                 };
+                // A HUD in the canvas's own pixels, in the bitmap font: text
+                // of a few pixels from a distance field would not be legible.
+                let label = str("TILE ", mx, ",", my);
+                let size = gfx2d::measure_text(label, hud);
+                gfx2d::rect(2, 2, size.x + 4, size.y + 3, gfx2d::rgba(0x000000, 0.6));
+                gfx2d::text(4, 4, label, hud, gfx2d::rgb(0xFFF1E8));
             };
-            // A HUD over the canvas, at the window's resolution: text of a
-            // few canvas pixels, drawn hard-edged from its distance field,
-            // would not be legible (a bitmap font is for that).
-            let fit = gfx2d::pixel_canvas_fit(CW, CH);
-            gfx2d::rounded_rect(fit.tx + 8, fit.ty + 8, 150, 30, 6, gfx2d::rgba(0x000000, 0.6));
-            gfx2d::text(fit.tx + 18, fit.ty + 14, str("tile ", mx, ", ", my), 16, gfx2d::rgb(0xFFF1E8));
         };
         drawn++;
     }

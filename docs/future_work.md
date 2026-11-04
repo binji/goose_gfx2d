@@ -271,7 +271,7 @@ where it does.
     127; a matrix one millionth off the identity, through the multiply,
     differs from the plain layer in no channel, edges included.
 
-13. **No bitmap fonts, so pixel-art text has no way to be drawn.**
+13. ~~**No bitmap fonts, so pixel-art text has no way to be drawn.**~~ Done.
     `gfx2d.md` tells pixel-art programs to use a sprite sheet for text,
     and then leaves them to lay it out: coverage glyphs cut at half are
     illegible a few pixels high. *Fourth: the pixel-art audience is a
@@ -291,6 +291,21 @@ where it does.
     of digits: each glyph's cell lands exactly, `measure_text` is the
     cells' width, alignment and wrapping work, a character not in the
     sheet is blank; `examples/pixel_art.goose` draws its HUD with it.
+    *As done:* `BitmapGlyph`'s fields are `ch, x, y, w, h, advance, top`
+    (advance 0 is w; top how far below the line's top it sits). The
+    handle has bit 30 set to tell it from the C layer's; an entry holds
+    the sheet and its glyphs' range in one array, compacted on
+    `release`. A missing character in a grid font is a blank cell wide;
+    in a proportional one a space's width if it has one, half its height
+    if not. The outline style is ignored for it, and `text_glyphs` moves,
+    turns and colors its glyphs as any. *Measured:*
+    `test/headless/bitmap_font.goose`: every glyph of an 11-glyph sheet
+    over two rows, under `pixel_canvas`, at 2x in the target from a
+    fractional position, aligned right and center, on the alphabetic
+    baseline, wrapped, with a missing character, moved by
+    `text_glyphs`, and after another font's release: 0 pixels wrong in
+    each; text in one is 2 draws under `pixel_canvas` (the text, and the
+    canvas).
 
 14. **No text glow, and no soft text shadow.** An outline exists
     (`TextStyle.outline`); a glow (a soft halo, for game titles, HUD text
