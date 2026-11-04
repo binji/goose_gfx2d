@@ -238,7 +238,7 @@ where it does.
     showcase's screenshots differ in 28 channels of 3.7 million, by one
     level.
 
-12. **No color filter on a layer.** Grayscale, sepia, hue rotation, a
+12. ~~**No color filter on a layer.**~~ Done. Grayscale, sepia, hue rotation, a
     brightness or contrast change, or a tint of a whole group (a disabled
     panel, a damaged sprite flashing) take a layer each in other
     libraries and here take nothing: there is no way to run the layer's
@@ -258,6 +258,18 @@ where it does.
     under a fading matrix at half alpha, and under the identity exactly
     as without; pure tests that `mul` composes and `grayscale(0)` is the
     identity.
+    *As done:* `ColorMatrix` is four `float4` rows and a `float4` offset
+    (feColorMatrix's 5×4), not a `gfx::mat4`, so `color.goose` stays free
+    of gfx and its pure tests cover it (`apply(m, c)` runs one on a
+    color). `hue_rotate` takes turns, as every hue in gfx2d does, not
+    radians. Added `flash(c, t)`, the color moved toward c with alpha
+    kept, since a tint (a multiply) can't turn a sprite white, and
+    `is_identity`. The constructors compute in f64 and round once, so
+    each is the identity exactly at its "none" and skips the multiply.
+    The shadow isn't filtered. *Measured:* red under `grayscale(1)` is
+    54,54,54 (0.2126); under `hue_rotate(1/3)` 0,113,0; at half alpha
+    127; a matrix one millionth off the identity, through the multiply,
+    differs from the plain layer in no channel, edges included.
 
 13. **No bitmap fonts, so pixel-art text has no way to be drawn.**
     `gfx2d.md` tells pixel-art programs to use a sprite sheet for text,
@@ -280,23 +292,34 @@ where it does.
     cells' width, alignment and wrapping work, a character not in the
     sheet is blank; `examples/pixel_art.goose` draws its HUD with it.
 
-14. **No text glow.** An outline exists (`TextStyle.outline`); a glow (a
-    soft halo, for game titles, HUD text over a scene, focused labels)
-    does not, and a layer blur is a heavy way to get one. *Fifth: the
-    distance field gives it nearly free, within a limit worth stating.*
-    *Change:* `TextStyle.glow: f64` (its reach in pixels) and
-    `glow_color: Color`. `text` adds a second glyph instance under each
-    glyph with `FLAG_GLOW`, whose coverage in `shape.frag` is the
-    distance mapped from 1 at the edge to 0 at the reach (a smoothstep),
-    its quad grown by the reach. The field reaches `GLYPH_PAD` texels at
-    the 48 px em, so a glow is exact to an eighth of an em (4 px at 32
-    px) and is clamped there; past it, rasterize the glyph with a wider
-    pad into a slot keyed by the pad, or say in the docs that larger
-    glows are a layer with a blur. Small (coverage) glyphs draw a glow
-    from the distance glyph at their size instead. *Check:* a headless
-    test that a glowing glyph's pixels fall off monotonically from the
-    edge to the reach and are untouched beyond it, the glyph's own
-    pixels the text color; `text_labels` with a glow within twice its
+14. **No text glow, and no soft text shadow.** An outline exists
+    (`TextStyle.outline`); a glow (a soft halo, for game titles, HUD text
+    over a scene, focused labels) does not, nor a soft drop shadow: a
+    shadow today is the text drawn again, offset, with hard edges (as
+    goose_imgui's `text_shadow` does), and a layer blur is a heavy way to
+    get either. *Fifth: the distance field gives both nearly free, within
+    a limit worth stating.*
+    *Change:* `TextStyle.glow: f64` (its reach in pixels), `glow_color:
+    Color` and `glow_offset: float2` (zero for a halo; a soft shadow is a
+    glow offset down and right, in a dark color). `text` adds a second
+    glyph instance under each glyph with `FLAG_GLOW`, at the offset, whose
+    coverage in `shape.frag` is the distance mapped from 1 at the edge to
+    0 at the reach (a smoothstep), its quad grown by the reach. The glow
+    instances of a whole string go before its glyphs, so that one
+    letter's shadow never covers the letter before it. The field reaches
+    `GLYPH_PAD` texels at the 48 px em, so a glow is exact to an eighth of
+    an em (4 px at 32 px) and is clamped there; past it, rasterize the
+    glyph with a wider pad into a slot keyed by the pad, or say in the
+    docs that larger glows are a layer with a blur. Small (coverage)
+    glyphs draw a glow from the distance glyph at their size instead.
+    `text_glyphs` moves, scales, turns and colors a glyph's glow with it.
+    goose_imgui would then give `text_shadow` a softness, and outline,
+    glow and shadow could be drawn in one pass in place of its three.
+    *Check:* a headless test that a glowing glyph's pixels fall off
+    monotonically from the edge to the reach and are untouched beyond it,
+    the glyph's own pixels the text color; that an offset glow's pixels
+    are the halo's moved by the offset; that a letter's shadow is under
+    its neighbor, not over it. `text_labels` with a glow within twice its
     time.
 
 15. **Every layer in a frame holds a texture the size of the target.**
@@ -323,7 +346,41 @@ where it does.
     layer, clip and blur test unchanged, including a layer under a
     rotated clip and a blurred layer at the target's edge.
 
-16. **Sprites from several sheets alternate draw calls.** A batch is one
+16. **A layer can't blur what is behind it.** A frosted panel (a pause
+    menu or a ping wheel over the game, a sheet over a scrolled page)
+    shows the scene behind it blurred. A layer blurs its own contents; for
+    a mode that blends with the backdrop, `composite_mode` copies what is
+    under the layer (`blur_pass` with a sigma of 0), but never blurs it.
+    *After the layer textures (15): a blurred backdrop is one more
+    target-sized texture a layer, and what it wants is the same scissored,
+    pooled passes.*
+    *Change:* `LayerDesc.backdrop_blur: f64`, a sigma. Before the layer's
+    contents are composited, the target under the layer's drawn bounds
+    (grown by the blur's reach, and scissored to them) is copied out of
+    the pass, from its resolve when multisampled, and blurred with
+    `blur_plan` and `blurred`, at a lower resolution from
+    `BLUR_DOWNSAMPLE_FROM` as a layer's own blur is. It is composited back
+    masked by the layer's own alpha (a `backdrop` flag in
+    `CompositeUniforms`: the blurred backdrop where the layer is, the
+    target untouched where it is not), and then the layer over it in its
+    own mode, so that a panel drawn at half opacity over it tints the
+    blur. The mask is the layer's coverage, so a rounded panel blurs only
+    inside its corners. The copy has to close the target's pass and open
+    it again, as a blend mode's does; drawing a frosted panel costs a pass
+    break, which the docs should say. `LayerDesc.backdrop_saturate` (a
+    factor, 1 by default) would be a cheap addition in the same shader
+    (frosted glass usually raises it), or the color filter (12) could take
+    the backdrop.
+    *Check:* `test/headless/layers.goose`: stripes under a layer with a
+    `backdrop_blur` of 4 come out, inside the layer's shape, as the same
+    stripes blurred by a layer's own `blur` of 4 (within the tolerance the
+    blur's other tests use), and exactly as they were outside it; a
+    rounded rect's corners leave the stripes sharp; a half-opaque white
+    layer is the blurred stripes lightened by half; a multisampled target
+    the same. A `backdrop_blur` benchmark of a few panels over a busy
+    scene, with its pass count.
+
+17. **Sprites from several sheets alternate draw calls.** A batch is one
     image, so sprites drawn in depth order from two sheets take a draw
     call each (`sprites_alternating`: 2,000 draws for 2,000 sprites). A
     game with a tileset, a character sheet and an effects sheet pays it
@@ -343,7 +400,7 @@ where it does.
     sprite's pixels match the plain image's, and that an atlas that fills
     says so and keeps drawing from what it holds.
 
-17. **A retained mesh is uploaded every frame.** `tessellate` makes a
+18. **A retained mesh is uploaded every frame.** `tessellate` makes a
     `Mesh` once, but `draw(mesh)` transforms every vertex on the CPU and
     writes it into the frame's vertex buffer again (`big_path_retained`:
     1 MB a frame for 20,000 triangles). A map or a large static drawing
@@ -362,7 +419,7 @@ where it does.
     `end` drops; a headless test that `draw(GpuMesh)` under a transform
     matches `draw(mesh)` pixel for pixel.
 
-18. **Rectangle clips go through the shader.** An axis-aligned
+19. **Rectangle clips go through the shader.** An axis-aligned
     `clip_rect` is a clip-chain entry evaluated per fragment; a hardware
     scissor would discard the pixels outside before the fragment shader
     runs. *Ninth, and only in part: the chain is cheap, the shape batches
@@ -379,7 +436,7 @@ where it does.
     taller than its clip, scrolled; `clips` still 1 draw call; the clip
     tests unchanged.
 
-19. **No complex-script shaping.** Text is laid out glyph by glyph with
+20. **No complex-script shaping.** Text is laid out glyph by glyph with
     pair kerning: Arabic, Devanagari, Thai, and ligatures and contextual
     forms in any script come out wrong. *Last: HarfBuzz is a large C++
     dependency, the API has to grow runs and bidi, and most of this

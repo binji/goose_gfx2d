@@ -71,4 +71,28 @@ fn main() {
           hex32(gfx2d::grayscale(gfx2d::WHITE)), " invert ", hex32(gfx2d::invert(base)));
     let p = gfx2d::palette(4, 0.0);
     print("palette: ", p.len, " ", hex32(p[0]), " ", hex32(p[1]));
+
+    // Color matrices: each filter at its "none" is the identity exactly,
+    // mul composes, and the filters' numbers are CSS's.
+    print("matrices at none: ", gfx2d::is_identity(gfx2d::grayscale(0.0)), " ",
+          gfx2d::is_identity(gfx2d::sepia(0.0)), " ", gfx2d::is_identity(gfx2d::saturate(1.0)), " ",
+          gfx2d::is_identity(gfx2d::hue_rotate(0.0)), " ", gfx2d::is_identity(gfx2d::brightness(1.0)), " ",
+          gfx2d::is_identity(gfx2d::contrast(1.0)), " ", gfx2d::is_identity(gfx2d::tint_matrix(gfx2d::WHITE)), " ",
+          gfx2d::is_identity(gfx2d::flash(gfx2d::WHITE, 0.0)), "; at some ",
+          gfx2d::is_identity(gfx2d::grayscale(0.5)));
+    let m = gfx2d::sepia(0.5);
+    let n = gfx2d::contrast(0.7);
+    print("mul: ", same(gfx2d::apply(gfx2d::mul(m, n), base), gfx2d::apply(m, gfx2d::apply(n, base))), " ",
+          same(gfx2d::apply(gfx2d::mul(n, m), base), gfx2d::apply(n, gfx2d::apply(m, base))), ", not the same both ways ",
+          !same(gfx2d::apply(gfx2d::mul(m, n), base), gfx2d::apply(gfx2d::mul(n, m), base)), ", identity ",
+          same(gfx2d::apply(gfx2d::mul(gfx2d::COLOR_IDENTITY, m), base), gfx2d::apply(m, base)));
+    let red = gfx2d::RED;
+    print("filters on red: grayscale ", hex32(gfx2d::apply(gfx2d::grayscale(1.0), red)), " sepia ",
+          hex32(gfx2d::apply(gfx2d::sepia(1.0), red)), " hue_rotate 1/3 ",
+          hex32(gfx2d::apply(gfx2d::hue_rotate(1.0 / 3.0), red)), " saturate 0 ",
+          hex32(gfx2d::apply(gfx2d::saturate(0.0), red)), " brightness 0.5 ",
+          hex32(gfx2d::apply(gfx2d::brightness(0.5), red)), " contrast 0 ",
+          hex32(gfx2d::apply(gfx2d::contrast(0.0), red)), " tint ",
+          hex32(gfx2d::apply(gfx2d::tint_matrix(gfx2d::rgba(0x808080, 0.5)), red)), " flash ",
+          hex32(gfx2d::apply(gfx2d::flash(gfx2d::WHITE, 1.0), gfx2d::rgba(0xFF0000, 0.5))));
 }

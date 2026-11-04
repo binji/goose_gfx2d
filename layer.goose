@@ -144,6 +144,7 @@ struct LayerDesc {
     shadow: Color = Color { 0.0, 0.0, 0.0, 0.0 },   // a drop shadow's color; transparent: none
     shadow_offset: float2 = float2 { 0.0, 0.0 },
     shadow_blur: f64 = 0.0,                     // the shadow's sigma, pixels
+    color_matrix: ColorMatrix = COLOR_IDENTITY, // the layer's colors run through it (not the shadow's)
 }
 
 // A blur of sigma at least this (pixels) runs at half resolution, and of
@@ -232,7 +233,7 @@ fn composite(layer: gfx::Texture, backdrop: gfx::Texture, u: CompositeUniforms, 
 // A layer's contents composited onto the pass `back` (open) in `blend`,
 // with what is under them copied first for a mode that blends with it.
 fn composite_mode(back: Pass, content: gfx::Texture, blend: i64, opacity: f64, clip: u32, scale: f32,
-                  sc: Scissor) {
+                  sc: Scissor, matrix: ColorMatrix = COLOR_IDENTITY) {
     var backdrop = gfx::Texture { 0 };
     if blend > BLEND_REPLACE {
         // What is under the layer, copied, to blend with: from the target, or
@@ -243,7 +244,9 @@ fn composite_mode(back: Pass, content: gfx::Texture, blend: i64, opacity: f64, c
         open_pass(back.target, back.resolve, back.samples, false);
     }
     composite(content, backdrop, CompositeUniforms { opacity: opacity as f32, blend: clamp(blend, 0, BLEND_LAST) as u32,
-                                                     clip: clip, scale: scale, .. }, sc);
+                                                     clip: clip, scale: scale,
+                                                     filtered: if is_identity(matrix) { 0 } else { 1 },
+                                                     matrix: matrix, .. }, sc);
 }
 
 // The block drawn into a layer, composited as `d` says. The layer's
@@ -331,7 +334,8 @@ fn layer<F>(d: LayerDesc) {
     // they need all of it.
     let sc = if clears_outside(d.blend) { Scissor { 0, 0, state.width, state.height } } else { scissor_of(content_bounds) };
     if !is_nothing(sc) {
-        composite_mode(back, content, d.blend, d.opacity, clip, if d.blur > 0.0 { bp.factor as f32 } else { 1.0 }, sc);
+        composite_mode(back, content, d.blend, d.opacity, clip, if d.blur > 0.0 { bp.factor as f32 } else { 1.0 }, sc,
+                       d.color_matrix);
     }
     // What this layer puts on the target counts as drawn by the one around it.
     if in_layer() {

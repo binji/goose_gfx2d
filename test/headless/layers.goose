@@ -1,6 +1,7 @@
 // gfx2d's clips and layers drawn headless and read back: clips of each
 // shape, nested, rotated, by a path, under meshes and text; layers' group
-// opacity, blend modes, blur and shadows; box_shadow; and multisampling.
+// opacity, blend modes, color matrices, blur and shadows; box_shadow; and
+// multisampling.
 import std;
 import vec;
 import math;
@@ -185,6 +186,50 @@ fn main() {
         gfx2d::layer(gfx2d::LayerDesc { blend: gfx2d::BLEND_XOR as i32 }) { };
     };
     print("an empty layer: source-in clears ", cleared, ", xor leaves the target ", near(10, 10, 128, 128, 128, 255));
+
+    // A color matrix: a red square under grayscale(1) comes out its Rec.
+    // 709 luminance (0.2126), under a third of a turn of hue green, under
+    // a matrix that halves alpha at half alpha; one at none is the layer
+    // without one, to the bit; the matrix applies before opacity and the
+    // blend, and the shadow is not filtered.
+    fn filtered(m: gfx2d::ColorMatrix, opacity: f64) -> u8[>..] {
+        draw(gfx2d::TRANSPARENT) {
+            gfx2d::layer(gfx2d::LayerDesc { color_matrix: m, opacity: opacity }) {
+                gfx2d::circle(64, 64, 40, gfx2d::RED);
+            };
+        };
+        at(64, 64)
+    }
+    var fading = gfx2d::COLOR_IDENTITY;
+    fading.a = float4 { 0.0, 0.0, 0.0, 0.5 };
+    print("color matrix: grayscale ", filtered(gfx2d::grayscale(1), 1), ", hue_rotate 1/3 ",
+          filtered(gfx2d::hue_rotate(1.0 / 3.0), 1), ", fading ", filtered(fading, 1), ", grayscale at half opacity ",
+          filtered(gfx2d::grayscale(1), 0.5));
+    draw(gfx2d::BLACK) { gfx2d::layer(1) { gfx2d::circle(64, 64, 40, gfx2d::RED); }; };
+    let plain = copy(px);
+    draw(gfx2d::BLACK) {
+        gfx2d::layer(gfx2d::LayerDesc { color_matrix: gfx2d::grayscale(0) }) { gfx2d::circle(64, 64, 40, gfx2d::RED); };
+    };
+    let none_same = px == plain;
+    // The edge of a circle, partly covered, filtered by brightness(1) but
+    // through the multiply (a matrix not quite the identity), lands within
+    // a level of the plain one: unpremultiplying and premultiplying again
+    // costs little.
+    var almost = gfx2d::COLOR_IDENTITY;
+    almost.offset = float4 { 0.0, 0.0, 0.0, 1e-6 };
+    draw(gfx2d::BLACK) {
+        gfx2d::layer(gfx2d::LayerDesc { color_matrix: almost }) { gfx2d::circle(64, 64, 40, gfx2d::RED); };
+    };
+    var worst_edge = 0;
+    for i in W * W * 4 { worst_edge = max(worst_edge, abs((px[i] as i64) - (plain[i] as i64))); }
+    draw(gfx2d::WHITE) {
+        gfx2d::layer(gfx2d::LayerDesc { color_matrix: gfx2d::tint_matrix(gfx2d::BLUE),
+                                        shadow: gfx2d::rgba(0xFF0000, 1.0), shadow_offset: float2 { 20, 20 } }) {
+            gfx2d::rect(20, 20, 40, 40, gfx2d::WHITE);
+        };
+    };
+    print("color matrix at none: the plain layer's pixels ", none_same, "; through the multiply within ", worst_edge,
+          "; tinted blue ", at(30, 30), " over its shadow, unfiltered, ", at(70, 70));
 
     // Blur keeps the total and softens the edge.
     let sharp = area() { gfx2d::rect(32, 32, 64, 64, white); };

@@ -146,8 +146,11 @@ let CLIP_SIZE = 64;
 // The shaders' uniform blocks, rounded to 16 bytes as std140 does.
 struct FrameUniforms { view: float4 }
 struct BlendUniforms { blend: u32, pad 12 }
+// size: the layer's, in target pixels; scale: target pixels a texel of
+// it; filtered: 1 to run the layer's colors through matrix.
 struct CompositeUniforms { tint: float4, offset: float2, size: float2, opacity: f32, blend: u32, shadow: u32,
-                           clip: u32, scale: f32 = 1.0, pad 12 }    // size: the layer's, in target pixels; scale: target pixels a texel of it
+                           clip: u32, scale: f32 = 1.0, filtered: u32 = 0, pad 8,
+                           matrix: ColorMatrix = COLOR_IDENTITY }
 struct BlurUniforms { dir: float2, sigma: f32, scale: f32 = 1.0 }   // scale: source texels a target texel, for a downsample
 
 // How a line or an arc ends.

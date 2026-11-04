@@ -626,7 +626,7 @@ and ends with it.
   * Draws inside sample the mask at their pixel, and a mask breaks batches
     (it's a texture binding). Each path clip costs a mask pass, plus a
     pass to resume the target.
-* **Layers:** `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur }) { }`,
+* **Layers:** `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur, color_matrix }) { }`,
   or `layer(opacity) { }`.
   * The block is drawn into a pooled RGBA8 texture of the target's size,
     cleared, in its own pass, with the clip reset. The clip in effect at
@@ -656,6 +656,18 @@ and ends with it.
     levels of 255.
   * A drop shadow composites the layer's alpha, blurred by `shadow_blur`,
     in `shadow`'s color at `shadow_offset`, before the layer itself.
+  * `color_matrix` (a `ColorMatrix`: four rows and an offset, as SVG's
+    `feColorMatrix`) runs the layer's colors through it in the composite,
+    after any blur and before opacity and the blend: the texel is
+    unpremultiplied, multiplied, clamped and premultiplied again, in
+    sRGB's encoding as CSS filters are. Alpha goes through it too, so a
+    matrix can fade; an alpha offset shows only within what the layer drew
+    (and its blur's reach), where the composite is scissored. The shadow
+    is not filtered: its color is given. The constructors (`grayscale`,
+    `sepia`, `saturate`, `hue_rotate`, `brightness`, `contrast`) use the
+    Filter Effects spec's numbers and work in f64, so each is the identity
+    exactly at its "none", and the identity sets no flag in the uniforms
+    and skips the multiply, so a layer without one costs nothing more.
   * A paint whose blend is one of the layer-only modes is a misuse.
 * **`box_shadow(x, y, w, h, r, blur, paint, spread)`** is a shape: one
   instance (`KIND_SHADOW`). Its coverage is a rounded box convolved with a

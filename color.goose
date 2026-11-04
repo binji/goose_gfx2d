@@ -309,3 +309,106 @@ fn palette(n: i64, seed: f64) -> Color[>..] {
     for i in n { out.push(oklch(0.72, 0.13, seed + i * 0.381966)); }
     return out;
 }
+
+// --- color matrices --------------------------------------------------------------
+
+// A color filter: each channel of a straight-alpha color out is its row
+// dotted with the color in, { r, g, b, a }, plus that channel's offset, as
+// SVG's feColorMatrix (with its fifth column as the offset). A layer runs
+// its colors through one (LayerDesc.color_matrix), in sRGB's encoding as
+// CSS filters do, the result clamped to 0 to 1 in each channel.
+struct ColorMatrix { r: float4, g: float4, b: float4, a: float4, offset: float4 }
+
+let COLOR_IDENTITY = ColorMatrix { float4 { 1.0, 0.0, 0.0, 0.0 }, float4 { 0.0, 1.0, 0.0, 0.0 },
+                                   float4 { 0.0, 0.0, 1.0, 0.0 }, float4 { 0.0, 0.0, 0.0, 1.0 },
+                                   float4 { 0.0, 0.0, 0.0, 0.0 } };
+
+fn same4(a: float4, b: float4) -> bool { a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w }
+fn is_identity(m: ColorMatrix) -> bool {
+    same4(m.r, COLOR_IDENTITY.r) && same4(m.g, COLOR_IDENTITY.g) && same4(m.b, COLOR_IDENTITY.b) &&
+    same4(m.a, COLOR_IDENTITY.a) && same4(m.offset, COLOR_IDENTITY.offset)
+}
+
+// m applied to c.
+fn apply(m: ColorMatrix, c: Color) -> Color {
+    let v = to_float4(c);
+    Color { saturate(dot(m.r, v) + m.offset.x), saturate(dot(m.g, v) + m.offset.y),
+            saturate(dot(m.b, v) + m.offset.z), saturate(dot(m.a, v) + m.offset.w) }
+}
+
+// m after n: mul(m, n) applied to a color is m applied to n applied to it
+// (without the clamp between them), as for transforms.
+fn mul(m: ColorMatrix, n: ColorMatrix) -> ColorMatrix {
+    fn row(r: float4, n: ColorMatrix) -> float4 { n.r * r.x + n.g * r.y + n.b * r.z + n.a * r.w }
+    let o = n.offset;
+    ColorMatrix { row(m.r, n), row(m.g, n), row(m.b, n), row(m.a, n),
+                  float4 { dot(m.r, o), dot(m.g, o), dot(m.b, o), dot(m.a, o) } + m.offset }
+}
+
+// A matrix whose color rows are these, alpha kept. The constructors work
+// in f64 and round once, so that at their "none" (grayscale(0),
+// saturate(1), hue_rotate(0)) they are the identity exactly, and a layer
+// given one skips the multiply.
+fn rgb_matrix(r: double4, g: double4, b: double4) -> ColorMatrix {
+    fn f(v: double4) -> float4 { float4 { v.x as f32, v.y as f32, v.z as f32, 0.0 } }
+    ColorMatrix { f(r), f(g), f(b), COLOR_IDENTITY.a, COLOR_IDENTITY.offset }
+}
+fn amount01(x: f64) -> f64 { min(max(x, 0.0), 1.0) }
+
+// CSS's filter functions, with the Filter Effects spec's numbers, so the
+// results match a browser's: grayscale and sepia from 0 (none) to 1
+// (all), clamped there.
+fn grayscale(amount: f64) -> ColorMatrix {
+    let k = 1.0 - amount01(amount);
+    rgb_matrix(double4 { 0.2126 + 0.7874 * k, 0.7152 - 0.7152 * k, 0.0722 - 0.0722 * k, 0.0 },
+               double4 { 0.2126 - 0.2126 * k, 0.7152 + 0.2848 * k, 0.0722 - 0.0722 * k, 0.0 },
+               double4 { 0.2126 - 0.2126 * k, 0.7152 - 0.7152 * k, 0.0722 + 0.9278 * k, 0.0 })
+}
+fn sepia(amount: f64) -> ColorMatrix {
+    let k = 1.0 - amount01(amount);
+    rgb_matrix(double4 { 0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k, 0.0 },
+               double4 { 0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k, 0.0 },
+               double4 { 0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k, 0.0 })
+}
+// Saturation multiplied by k: 0 is gray, 1 none, over 1 more vivid.
+fn saturate(k: f64) -> ColorMatrix {
+    let s = max(k, 0.0);
+    rgb_matrix(double4 { 0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.0 },
+               double4 { 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.0 },
+               double4 { 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0 })
+}
+// Hues turned by `turns` (as everywhere in gfx2d; CSS's hue-rotate takes
+// degrees), keeping luminance roughly: 1/3 takes red toward green.
+fn hue_rotate(turns: f64) -> ColorMatrix {
+    let c = cos(turns * 2.0 * PI);
+    let s = sin(turns * 2.0 * PI);
+    rgb_matrix(double4 { 0.213 + 0.787 * c - 0.213 * s, 0.715 - 0.715 * c - 0.715 * s, 0.072 - 0.072 * c + 0.928 * s, 0.0 },
+               double4 { 0.213 - 0.213 * c + 0.143 * s, 0.715 + 0.285 * c + 0.140 * s, 0.072 - 0.072 * c - 0.283 * s, 0.0 },
+               double4 { 0.213 - 0.213 * c - 0.787 * s, 0.715 - 0.715 * c + 0.715 * s, 0.072 + 0.928 * c + 0.072 * s, 0.0 })
+}
+// Each color channel multiplied by k: 0 is black, 1 none.
+fn brightness(k: f64) -> ColorMatrix {
+    let s = max(k, 0.0);
+    rgb_matrix(double4 { s, 0.0, 0.0, 0.0 }, double4 { 0.0, s, 0.0, 0.0 }, double4 { 0.0, 0.0, s, 0.0 })
+}
+// Each color channel moved away from the middle gray by k times: 0 is
+// gray, 1 none.
+fn contrast(k: f64) -> ColorMatrix {
+    var m = brightness(k);
+    let o = (0.5 - 0.5 * max(k, 0.0)) as f32;
+    m.offset = float4 { o, o, o, 0.0 };
+    m
+}
+// Each channel, alpha too, multiplied by c's, as an image's tint is.
+fn tint_matrix(c: Color) -> ColorMatrix {
+    ColorMatrix { float4 { c.r, 0.0, 0.0, 0.0 }, float4 { 0.0, c.g, 0.0, 0.0 }, float4 { 0.0, 0.0, c.b, 0.0 },
+                  float4 { 0.0, 0.0, 0.0, c.a }, COLOR_IDENTITY.offset }
+}
+// The color moved toward c's by t, 0 none and 1 all c (a sprite flashing
+// white as it is hit), alpha kept.
+fn flash(c: Color, t: f64) -> ColorMatrix {
+    let u = amount01(t) as f32;
+    let k = 1.0 - u;
+    ColorMatrix { float4 { k, 0.0, 0.0, 0.0 }, float4 { 0.0, k, 0.0, 0.0 }, float4 { 0.0, 0.0, k, 0.0 },
+                  COLOR_IDENTITY.a, float4 { c.r * u, c.g * u, c.b * u, 0.0 } }
+}

@@ -2,7 +2,8 @@
 // (premultiplied, the target's size, or `scale` times smaller each way
 // when it was blurred at a lower resolution, and then upsampled here by
 // the linear sampler) at an offset, times opacity, or for a shadow its
-// alpha alone in the tint's color; under the clip the layer was opened in;
+// alpha alone in the tint's color; its colors run through a color matrix
+// when it has one; under the clip the layer was opened in;
 // blended by a fixed-function mode (blend_out), or by one of the modes
 // that need what is under it (backdrop, a copy of the target), which write
 // the result whole. Outside the clip, those write the backdrop back: the
@@ -25,8 +26,15 @@ layout(set = 3, binding = 0) uniform Composite {
     uint shadow;        // 1: draw the alpha in the tint
     uint clip;
     float scale;        // target pixels a texel of the layer's texture
-    float pad0;
+    uint filtered;      // 1: run the layer's colors through the matrix
     vec2 pad1;
+    // The color matrix: each straight-alpha channel out a row dotted with
+    // the color in, plus its offset.
+    vec4 m_r;
+    vec4 m_g;
+    vec4 m_b;
+    vec4 m_a;
+    vec4 m_offset;
 };
 
 layout(location = 0) out vec4 result;
@@ -104,6 +112,11 @@ void main() {
     // (the sampler clamps): a shadow offset inward from the target's edge.
     if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, size))) s = vec4(0.0);
     if (shadow != 0u) s = vec4(tint.rgb, 1.0) * tint.a * s.a;
+    if (filtered != 0u) {
+        vec4 c = s.a > 0.0 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
+        c = clamp(vec4(dot(m_r, c), dot(m_g, c), dot(m_b, c), dot(m_a, c)) + m_offset, 0.0, 1.0);
+        s = vec4(c.rgb * c.a, c.a);
+    }
     s *= opacity;
     float inside = clip_coverage(clip, gl_FragCoord.xy);
     if (blend < BLEND_SCREEN) {

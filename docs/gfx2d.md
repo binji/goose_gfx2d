@@ -164,7 +164,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 |---|---|
 | `clip_rect(…) { … }`, `clip_rounded_rect(…) { … }`, `clip_circle(…) { … }`, `clip_ellipse(…) { … }` | analytic, anti-aliased, nested, under any transform |
 | `clip_path(path, rule) { … }` | by a path, through a mask texture |
-| `layer(opacity) { … }`, `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur }) { … }` | group opacity, blend modes, gaussian blur, drop shadow |
+| `layer(opacity) { … }`, `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur, color_matrix }) { … }` | group opacity, blend modes, gaussian blur, drop shadow, a color filter (grayscale, sepia, hue, tint, …) |
 | layer blend modes | `BLEND_NORMAL`, `ADD`, `MULTIPLY`, `REPLACE`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `COLOR_DODGE`, `COLOR_BURN`, `HARD_LIGHT`, `SOFT_LIGHT`, `DIFFERENCE`, `EXCLUSION`; Porter-Duff `ERASE` (destination-out), `KEEP` (destination-in), `SOURCE_IN`, `SOURCE_OUT`, `SOURCE_ATOP`, `DESTINATION_OVER`, `DESTINATION_ATOP`, `XOR`; in a clip, a layer changes only what is inside it |
 
 ### Pixel art
@@ -188,6 +188,7 @@ a bitmap font from a sprite sheet.
 | `hsv`, `hsl`, `oklch` (and their `…a` forms); `to_hsv`, `to_hsl`, `to_oklab`, `from_oklab`, `to_oklch`, `to_linear`, `from_linear`, `to_u32`, `to_float4`, `premultiplied` | conversions |
 | `with_alpha`, `fade`, `lighten`, `darken`, `saturate`, `desaturate`, `rotate_hue`, `invert`, `grayscale` | manipulation; lightness and chroma in OKLCh |
 | `mix` (OKLab), `mix_srgb`, `mix_linear`, `blend_over`, `luminance`, `contrast_ratio`, `readable_on`, `palette(n, seed)` | mixing and contrast |
+| `struct ColorMatrix { r, g, b, a, offset }`, `COLOR_IDENTITY`; `grayscale(amount)`, `sepia(amount)`, `saturate(k)`, `hue_rotate(turns)`, `brightness(k)`, `contrast(k)`, `tint_matrix(c)`, `flash(c, t)`; `mul(m, n)` (m after n), `apply(m, c)`, `is_identity` | color filters for `LayerDesc.color_matrix`, with CSS's numbers |
 
 ## How it's built
 

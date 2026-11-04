@@ -28,6 +28,8 @@ destination-atop: true outside true
 xor: true outside true
 source-in in a clip: inside true and outside it true; below the clip, the backdrop true and true
 an empty layer: source-in clears true, xor leaves the target true
+color matrix: grayscale 54,54,54,255, hue_rotate 1/3 0,113,0,255, fading 127,0,0,127, grayscale at half opacity 27,27,27,127
+color matrix at none: the plain layer's pixels true; through the multiply within 0; tinted blue 0,0,255,255 over its shadow, unfiltered, 255,0,0,255
 blur: total kept true, edge true, outside true, middle true
 shadow: under true, beside true, none up-left true
 shadow at the edge: none above its offset true, below it true
