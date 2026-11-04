@@ -1,6 +1,7 @@
 // gfx2d's text drawn headless and read back: where its ink lands against
 // what measure_text says, alignment and baselines, outlines, a gradient
-// across text, turned text, and glyphs shared across sizes in the atlas.
+// across text, turned text, glyphs shared across sizes in the atlas, and
+// glyphs each changed by text_glyphs.
 import std;
 import vec;
 import math;
@@ -213,5 +214,24 @@ fn main() {
     // Spaces take room but draw nothing.
     let sb, sn = ink() { gfx2d::text(10, 10, "    ", 32, black); };
     print("spaces: ", sn, " pixels of ink");
+    // text_glyphs: unchanged, as text draws it; one glyph moved down, one
+    // scaled up, one recolored, each where its byte says.
+    let style = gfx2d::TextStyle { size: 32, .. };
+    let pb, pn = ink() { gfx2d::text(10, 10, "MMM", style, black); };
+    let gb, gn = ink() { gfx2d::text_glyphs(10, 10, "MMM", style, black) { g => }; };
+    let mb, mn = ink() { gfx2d::text_glyphs(10, 10, "MMM", style, black) { g => if g.byte == 1 { g.offset.y = 30.0; } }; };
+    let zb, zn = ink() { gfx2d::text_glyphs(10, 10, "MMM", style, black) { g => if g.byte == 2 { g.scale = 2.0; } }; };
+    gfx2d::draw_into(target, gfx2d::WHITE) {
+        gfx2d::text_glyphs(10, 10, "MMM", style, black) { g => if g.byte == 0 { g.color = gfx2d::rgb(0xFF0000); } };
+    };
+    px = gfx::read_pixels(target);
+    var reds = 0;
+    var blacks = 0;
+    for i in W * H {
+        if px[i * 4] > 200 && px[i * 4 + 1] < 60 { reds++; }
+        if px[i * 4] < 60 && px[i * 4 + 1] < 60 { blacks++; }
+    }
+    print("text_glyphs: unchanged as text ", gb == pb && gn == pn, "; one moved down ", mb.w > pb.w + 25, " ", mn == pn,
+          "; one scaled ", zn > pn + pn / 3, "; one recolored ", reds > pn / 5, ", the others not ", blacks > reds);
     gfx::close();
 }

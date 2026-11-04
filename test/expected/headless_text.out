@@ -13,3 +13,4 @@ one Q in the atlas for 24 drawn: 1
 small Qs: 2 more, for 10 px and 12 px
 12 px as stb rasterizes it: 17 glyphs, true inked, 0 channels more than 1 off
 spaces: 0 pixels of ink
+text_glyphs: unchanged as text true; one moved down true true; one scaled true; one recolored true, the others not true

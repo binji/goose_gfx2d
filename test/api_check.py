@@ -59,6 +59,8 @@ def goose_api(src):
 def goose_structs(src):
     out = {}
     for name, fields in re.findall(r"^struct (\w+) \{(.*?)\}", src, re.S | re.M):
+        if name not in STRUCTS.values():
+            continue        # Goose's own, not crossing to C
         sizes = []
         for f in fields.split(","):
             f = f.strip()

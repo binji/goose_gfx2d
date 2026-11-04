@@ -147,6 +147,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | | |
 |---|---|
 | `text(x, y, s, size, c)`, `text(x, y, s, TextStyle, c)` | UTF-8 text, kerned, in the default font |
+| `text_glyphs(x, y, s, style, color) { g => … }` | as `text`, each glyph changed first by the block: `g.offset`, `g.scale` and `g.turn` (about its middle) and `g.color`, by `g.byte` (where its character starts) and `g.line`; for text that shakes, waves or shifts hue a character at a time. The layout is `text`'s |
 | `struct TextStyle { font, size, align, baseline, line_spacing, letter_spacing, wrap_width, outline }` | `ALIGN_LEFT`, `CENTER`, `RIGHT` (about or ending at x, or within the wrap box when there is a `wrap_width`); `BASELINE_TOP`, `MIDDLE`, `ALPHABETIC`, `BOTTOM`; `outline > 0` draws the glyphs' outline |
 | `measure_text(s, size or style) -> float2` | width of the widest line, and the lines' height |
 | `glyph_positions(x, y, s, style) -> GlyphPosition[]`, `struct GlyphPosition { byte, line, x, y, min_x, max_x }` | each character as `text` draws it: its byte offset, line and line top, pen x, and the stretch of the line it owns (they meet, for hit testing) |

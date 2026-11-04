@@ -783,6 +783,47 @@ fn text(x: f64, y: f64, s: const u8[:], size: f64, c) {
 
 // s at (x, y) as `style` lays it out, painted with a Color or a Paint.
 fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
+    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2 => add(KIND_GLYPH, flags, local, g1, g2, c); };
+}
+
+// A glyph text_glyphs is about to draw, and what its block may change:
+// moved by `offset`, scaled by `scale` and turned by `turn` (radians,
+// clockwise) about its middle, and its color. `byte` is where its
+// character starts in s, `line` the line it is on.
+struct GlyphEdit {
+    byte: i64 = 0,
+    line: i64 = 0,
+    offset: float2 = float2 { 0.0, 0.0 },
+    scale: f32 = 1.0,
+    turn: f32 = 0.0,
+    color: Color = Color { 0.0, 0.0, 0.0, 0.0 },
+}
+
+// s drawn as text(x, y, s, style, c) draws it, each glyph changed first by
+// the block, which gets a GlyphEdit: for text that shakes, waves, pulses
+// or shifts its hue a character at a time. The layout is text's: the
+// changes move only what is drawn.
+//   gfx2d::text_glyphs(x, y, s, style, ink) { g => g.offset.y = sin(t * 4.0 + g.byte * 0.5) * 3.0; };
+fn text_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle, c: Color) {
+    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2 =>
+        var e = GlyphEdit { byte: byte, line: line, color: c, .. };
+        F(&e);
+        var m = local;
+        if e.offset.x != 0.0 || e.offset.y != 0.0 || e.scale != 1.0 || e.turn != 0.0 {
+            // About the glyph's middle: where its quad is centered.
+            let cx = local.tx;
+            let cy = local.ty;
+            m = mul(translation(cx + e.offset.x, cy + e.offset.y),
+                    mul(rotation(e.turn), mul(scaling(e.scale), mul(translation(-cx, -cy), local))));
+        }
+        add(KIND_GLYPH, flags, m, g1, g2, e.color);
+    };
+}
+
+// Each glyph of s as text draws it: where its character starts in s, its
+// line, and its quad (its transform, flags and two geometry words), for the
+// block to add.
+fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
     guard drawing();
     let f = style_font(style);
     let lh = font_line_height(f, style.size) * style.line_spacing;
@@ -798,7 +839,7 @@ fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
     let pixels = style.size * m.a;
     let small = plain && !stroke && pixels < SMALL_TEXT_SIZE;
     let size_steps = if small { max(round(pixels * SIZE_STEPS), 1.0) as u64 } else { 0 };
-    for l in laid_lines {
+    for l, li in laid_lines {
         let left = line_left(x, l.width, style);
         var line_y = baseline;
         if plain { line_y = (round(line_y * m.a + m.ty) - m.ty) / m.a; }
@@ -815,8 +856,7 @@ fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
                     let cx = round((left + p.x) * m.a + m.tx) + slot.xoff + hw;
                     let cy = base_px + slot.yoff + hh;
                     let local = mul(translation((cx - m.tx) / m.a, (cy - m.ty) / m.a), scaling(1.0 / m.a));
-                    add(KIND_GLYPH, FLAG_COVERAGE, local, geom(hw, hh, 0.0, 0.0),
-                        geom(slot.x, slot.y, slot.w, slot.h), c);
+                    F(p.byte, li, local, FLAG_COVERAGE, geom(hw, hh, 0.0, 0.0), geom(slot.x, slot.y, slot.w, slot.h));
                 }
             }
             baseline += lh;
@@ -829,9 +869,9 @@ fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
                 let hh = slot.h * 0.5;
                 let local = mul(translation(left + p.x + (slot.xoff + hw) * k, line_y + (slot.yoff + hh) * k),
                                 scaling(k));
-                add(KIND_GLYPH, if stroke { FLAG_STROKE } else { 0 }, local,
-                    geom(hw, hh, if stroke { (style.outline as f32) / k } else { 0.0 }, 0.0),
-                    geom(slot.x, slot.y, slot.w, slot.h), c);
+                F(p.byte, li, local, if stroke { FLAG_STROKE } else { 0 },
+                  geom(hw, hh, if stroke { (style.outline as f32) / k } else { 0.0 }, 0.0),
+                  geom(slot.x, slot.y, slot.w, slot.h));
             }
         }
         baseline += lh;
