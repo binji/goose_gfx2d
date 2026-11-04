@@ -218,9 +218,12 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
   sidecar `gfx2d.build` names the CMake target `goose_gfx2d_package`, which
   the Goose compiler builds the first time a program uses the package.
 * **Shaders** (`src/shaders/`, GLSL through `embed_shader`):
-  * `shape`: instanced quads pulled from a storage buffer, coloured by
-    distance functions (`sdf.glsl`), glyphs and box shadows.
-  * `mesh`: tessellated paths.
+  * `shape`: shapes and paths in one pipeline. Each vertex is a `u32`
+    reference, to a corner of a shape instance's quad (pulled from a
+    storage buffer, coloured by distance functions, `sdf.glsl`: shapes,
+    glyphs, images and box shadows) or to a vertex of a tessellated path
+    (a storage buffer of mesh vertices); a flat kind tells the fragment
+    shader which. `solid.frag` beside it fills large rectangles' interiors.
   * `composite`: layers, including the blend modes that read the backdrop.
   * `blur`: separable gaussian blur, copies, and box downsamples.
   * Shared code: paints (`paint.glsl`) and the clip chain
@@ -229,13 +232,17 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
   * Draw passes over runs of batches, multisampled and resolved or not;
     blur and copy passes for layers.
   * Per frame, the instances (112 bytes), mesh vertices (24 bytes) and
-    indices, paints (96 bytes) and clips (64 bytes) are each uploaded once.
+    mesh draws (8: a mesh's paint and clip), the references (4 bytes: six
+    a shape, one a mesh index), paints (96 bytes) and clips (64 bytes) are
+    each uploaded once.
     Gradient ramps are kept between frames, a row of a 256-wide atlas
     each, and only new rows are baked and uploaded; a full atlas (4,096
     rows) draws further gradients as their middle color that frame and
     starts over at the next.
-  * A batch is one draw call. Shape batches split on blend mode, image and
-    mask; mesh batches also on their clip. Within a pass a batch binds only
+  * A batch is one draw call, of shapes and paths in any mix. Batches split
+    on blend mode, image and mask; a large plain rectangle's interior is a
+    batch of its own (where the split interrupts a batch, only for 65,536
+    pixels or more). Within a pass a batch binds only
     what differs from the batch before it (pipeline, textures, buffers,
     uniform blocks).
   * Layer, mask and canvas textures come from a pool kept between frames;

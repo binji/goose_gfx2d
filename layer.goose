@@ -225,7 +225,7 @@ fn composite(layer: gfx::Texture, backdrop: gfx::Texture, u: CompositeUniforms, 
     composites.push(Composite { layer: layer, backdrop: backdrop, u: u, scissor: scissor });
     let pipeline = if u.blend <= BLEND_REPLACE { u.blend as i32 } else { BLEND_REPLACE as i32 };
     batches.push(Batch { kind: BATCH_COMPOSITE, first: composites.len - 1, count: 1, blend: pipeline,
-                         texture: gfx::Texture { 0 }, sampler: 2, mask: clip_masks[u.clip], clip: 0 });
+                         texture: gfx::Texture { 0 }, sampler: 2, mask: clip_masks[u.clip] });
     composites.len - 1
 }
 

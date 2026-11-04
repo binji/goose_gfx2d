@@ -1,16 +1,24 @@
-// The shape pipeline's vertex shader: six vertices per instance, no vertex
-// buffer. Each instance is a quad around its shape, grown by a pixel and a
-// half for the edge's antialiasing, in local space; the fragment shader gets
-// the local position and decides coverage. A large plain rectangle is drawn
-// as two pieces instead (Frame.mode): the quad less its interior, 24
-// vertices, by shape.frag, and the interior, six, by solid.frag.
+// The shape pipeline's vertex shader, for shapes and paths alike: each
+// vertex is a reference (shape.glsl) to a shape instance's corner or to a
+// mesh vertex, fetched from the storage buffers, so that shapes and paths
+// drawn in turn are one draw.
+//
+// Each instance is a quad around its shape, grown by a pixel and a half for
+// the edge's antialiasing, in local space; the fragment shader gets the
+// local position and decides coverage. A large plain rectangle is drawn as
+// two pieces instead: the quad less its interior (SHAPE_RING), 24 vertices,
+// by shape.frag, and the interior (SHAPE_INTERIOR), six, by solid.frag. A
+// mesh vertex is already in pixels; the fragment shader paints it as
+// mesh.frag did, by its KIND_MESH.
 #include "shape.glsl"
 
+layout(location = 0) in uint a_ref;
+
 layout(std430, set = 0, binding = 0) readonly buffer Instances { Instance inst[]; };
-// view: the target's size in pixels. base: this batch's first instance (an
-// offset of our own, since backends disagree on whether gl_VertexIndex
-// counts a draw's first vertex).
-layout(set = 1, binding = 0) uniform Frame { vec4 view; uint base; uint mode; };
+layout(std430, set = 0, binding = 1) readonly buffer MeshVertices { MeshVertex mesh_vertices[]; };
+layout(std430, set = 0, binding = 2) readonly buffer MeshDraws { MeshDraw mesh_draws[]; };
+// view: the target's size in pixels.
+layout(set = 1, binding = 0) uniform Frame { vec4 view; };
 
 layout(location = 0) out vec2 v_local;
 layout(location = 1) flat out uint v_kind;
@@ -23,12 +31,13 @@ layout(location = 7) flat out uint v_paint;
 layout(location = 8) flat out uint v_clip;
 layout(location = 9) flat out float v_px;      // one pixel in local units
 layout(location = 10) flat out vec2 v_sc;      // the sine and cosine of a sector's half angle
+layout(location = 11) out float v_cover;       // a mesh's: its alpha, interpolated; 1 for a shape
 
 const vec2 corners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
                                 vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
 
-// gfx2d.goose's SHAPE_*: the quad, the ring (the quad less the interior) or
-// the interior.
+// gfx2d.goose's SHAPE_*, a shape reference's drawing: the quad, the ring
+// (the quad less the interior) or the interior.
 const uint SHAPE_QUAD = 0u;
 const uint SHAPE_RING = 1u;
 const uint SHAPE_INTERIOR = 2u;
@@ -41,10 +50,34 @@ const uint ring_corner[24] = uint[24](0u, 1u, 1u, 0u, 1u, 0u,  1u, 2u, 2u, 1u, 2
 const uint ring_inner[24] = uint[24](0u, 0u, 1u, 0u, 1u, 1u,  0u, 0u, 1u, 0u, 1u, 1u,
                                      0u, 0u, 1u, 0u, 1u, 1u,  0u, 0u, 1u, 0u, 1u, 1u);
 
+vec4 to_clip(vec2 pixel) {
+    return vec4(pixel.x / view.x * 2.0 - 1.0, 1.0 - pixel.y / view.y * 2.0, 0.0, 1.0);
+}
+
 void main() {
-    uint per = mode == SHAPE_RING ? 24u : 6u;
-    uint vertex = uint(gl_VertexIndex) % per;
-    Instance s = inst[base + uint(gl_VertexIndex) / per];
+    if ((a_ref & REF_MESH) != 0u) {
+        MeshVertex v = mesh_vertices[a_ref & ~REF_MESH];
+        MeshDraw d = mesh_draws[v.draw];
+        vec4 color = unpackUnorm4x8(v.color);
+        gl_Position = to_clip(v.pos);
+        v_local = v.user;
+        v_kind = KIND_MESH;
+        v_flags = 0u;
+        v_geom = vec4(0.0);
+        v_radii = vec4(0.0);
+        // The color is the same at every vertex of a mesh, its alpha not.
+        v_color = vec4(color.rgb, 1.0);
+        v_cover = color.a;
+        v_user = v.user;
+        v_paint = d.paint;
+        v_clip = d.clip;
+        v_px = 1.0;
+        v_sc = vec2(0.0);
+        return;
+    }
+    uint mode = (a_ref >> 5) & 3u;
+    uint vertex = a_ref & 31u;
+    Instance s = inst[a_ref >> REF_SHIFT];
     vec2 extent;
     if (s.kind == KIND_RECT || s.kind == KIND_ELLIPSE || s.kind == KIND_GLYPH) {
         extent = s.geom.xy;
@@ -77,8 +110,7 @@ void main() {
     } else {
         p = corners[vertex] * extent;
     }
-    vec2 pixel = s.m.xy * p.x + s.m.zw * p.y + s.t;
-    gl_Position = vec4(pixel.x / view.x * 2.0 - 1.0, 1.0 - pixel.y / view.y * 2.0, 0.0, 1.0);
+    gl_Position = to_clip(s.m.xy * p.x + s.m.zw * p.y + s.t);
 
     v_local = p;
     v_kind = s.kind;
@@ -91,4 +123,5 @@ void main() {
     v_clip = s.clip;
     v_px = px;
     v_sc = vec2(sin(s.geom.y), cos(s.geom.y));
+    v_cover = 1.0;
 }

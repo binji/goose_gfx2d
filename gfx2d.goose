@@ -99,13 +99,33 @@ let PAINT_SHAPE: u32 = 2;
 let INSTANCE_SIZE = 112;
 let PAINT_SIZE = 96;
 
-// One vertex of a tessellated path, as src/shaders/mesh.vert reads it: 24
+// One vertex of a tessellated path, as src/shaders/shape.glsl reads it: 24
 // bytes, since a frame of strokes can upload a million of them.
 struct MeshVertex {
     pos: float2,            // pixels
     user: float2,           // the space it was drawn in, for its paint
     color: u8[4],           // sRGB, straight; alpha times the coverage there
-    paint: u32,
+    draw: u32,              // in mesh_draws
+}
+
+// What the vertices of one mesh drawn share: 8 bytes in std430. A mesh's
+// clip is here, as a shape's is in its instance, so that meshes under
+// different clips, and the shapes between them, are one batch.
+struct MeshDraw {
+    paint: u32,             // in paints; 0: the color alone
+    clip: u32,              // in clips; 0: none
+}
+let MESH_DRAW_SIZE = 8;
+
+// The vertex stream: a u32 a vertex, which shape.vert follows to a mesh
+// vertex (REF_MESH and its index) or to an instance (its index from
+// REF_SHIFT up, a SHAPE_* drawing of it and one of that drawing's
+// vertices). So a frame holds at most 2^24 instances and 2^31 mesh vertices.
+let REF_MESH: u32 = 0x80000000;
+let REF_SHIFT: u32 = 7;
+let MAX_INSTANCES = 1 << 24;
+fn shape_ref(instance: i64, mode: u32, vertex: i64) -> u32 {
+    ((instance as u32) << REF_SHIFT) | (mode << 5) | (vertex as u32)
 }
 
 // A clip, as src/shaders/clip.glsl reads it: 64 bytes in std430.
@@ -124,8 +144,8 @@ let CLIP_MASK: u32 = 3;
 let CLIP_SIZE = 64;
 
 // The shaders' uniform blocks, rounded to 16 bytes as std140 does.
-struct FrameUniforms { view: float4, base: u32, mode: u32, pad 8 }    // mode: a SHAPE_* drawing
-struct BlendUniforms { blend: u32, clip: u32, pad 8 }     // clip: a mesh batch's
+struct FrameUniforms { view: float4 }
+struct BlendUniforms { blend: u32, pad 12 }
 struct CompositeUniforms { tint: float4, offset: float2, size: float2, opacity: f32, blend: u32, shadow: u32,
                            clip: u32, scale: f32 = 1.0, pad 12 }    // size: the layer's, in target pixels; scale: target pixels a texel of it
 struct BlurUniforms { dir: float2, sigma: f32, scale: f32 = 1.0 }   // scale: source texels a target texel, for a downsample
@@ -140,13 +160,14 @@ let CAP_SQUARE = 2;     // half the width past it
 // What gfx2d keeps of the GPU, made again when gfx is opened again.
 struct Renderer {
     opened: i64 = -1,                   // the gfx::open_count() these were made under
-    pipelines: gfx::Pipeline[4] = [gfx::Pipeline { 0 }; 4],     // shapes, by BLEND_*
-    solid_pipelines: gfx::Pipeline[4] = [gfx::Pipeline { 0 }; 4],   // their interiors
-    mesh_pipelines: gfx::Pipeline[4] = [gfx::Pipeline { 0 }; 4],
-    vertices: gfx::Buffer = gfx::Buffer { 0 },
+    pipelines: gfx::Pipeline[4] = [gfx::Pipeline { 0 }; 4],     // shapes and meshes, by BLEND_*
+    solid_pipelines: gfx::Pipeline[4] = [gfx::Pipeline { 0 }; 4],   // rectangles' interiors
+    refs: gfx::Buffer = gfx::Buffer { 0 },          // the vertex stream
+    ref_bytes: i64 = 0,
+    vertices: gfx::Buffer = gfx::Buffer { 0 },      // mesh vertices, as storage
     vertex_bytes: i64 = 0,
-    indices: gfx::Buffer = gfx::Buffer { 0 },
-    index_bytes: i64 = 0,
+    mesh_draws: gfx::Buffer = gfx::Buffer { 0 },
+    mesh_draw_bytes: i64 = 0,
     instances: gfx::Buffer = gfx::Buffer { 0 },
     instance_bytes: i64 = 0,
     paints: gfx::Buffer = gfx::Buffer { 0 },
@@ -212,31 +233,36 @@ fn sweep_pool() {
     pool.resize(keep);
 }
 
-// What one draw call draws: a run of shape instances, or of mesh indices,
-// in one blend mode, with one image and one clip mask; or a layer
-// composited (first: its index in composites).
-let BATCH_SHAPES = 0;
-let BATCH_MESH = 1;
+// What one draw call draws: a run of references (refs: first and count),
+// shapes and meshes in any mix, in one blend mode, with one image and one
+// clip mask; or a layer composited (first: its index in composites).
+let BATCH_DRAW = 0;
 let BATCH_COMPOSITE = 2;
 // A large plain rectangle drawn as two pieces that meet without a seam: the
-// ring between its edge and where it is fully covered, by the shape shader,
-// and that interior, by a shader that only writes the color. Every pixel of
-// the shape shader fetches the instance's many values from the vertex
-// shader, which made a full-screen fill cost about four times a plain one.
-let BATCH_RINGS = 3;
+// ring between its edge and where it is fully covered, by the shape shader
+// in a BATCH_DRAW, and that interior, by a shader that only writes the
+// color. Every pixel of the shape shader fetches the instance's many values
+// from the vertex shader, which made a full-screen fill cost about four
+// times a plain one.
 let BATCH_SOLIDS = 4;
 
-// shape.vert's drawings of an instance, by FrameUniforms.mode.
+// shape.vert's drawings of an instance, in its references.
 let SHAPE_QUAD: u32 = 0;        // its quad: six vertices
 let SHAPE_RING: u32 = 1;        // the quad less the interior: 24
 let SHAPE_INTERIOR: u32 = 2;    // the interior: six
 
 // The least interior, in pixels each way, worth drawing apart: below it the
-// ring's extra vertices and batches cost more than the pixels save. A var,
-// so test/headless/interiors.goose can turn the split off to compare.
+// ring's extra vertices and batches cost more than the pixels save. And the
+// least area, in pixels, worth a split that interrupts a batch (drawing
+// after another BATCH_DRAW of its pass), which costs two draw calls (the
+// interior's, and the batch's going on after it) where a rectangle at a
+// pass's start (a background) costs one: a UI's panels stay one batch, a
+// full-screen fill is still split. Vars, so test/headless/interiors.goose
+// can turn the split off, or force it, to compare.
 var solid_min_pixels: f32 = 48.0;
+var solid_break_pixels: f32 = 65536.0;
 struct Batch { kind: i64, first: i64, count: i64, blend: i32, texture: gfx::Texture, sampler: i64,
-               mask: gfx::Texture, clip: u32 }    // clip: a mesh batch's; shapes carry theirs
+               mask: gfx::Texture }
 
 // A layer's compositing: its texture (or its blur's) onto the target, with
 // a copy of what was under it where its blend mode needs one.
@@ -338,7 +364,10 @@ var clip_masks: gfx::Texture[>..<] = [];    // by clip: the mask texture its cha
 
 var instances: Instance[>..<] = [];
 var mesh_vertices: MeshVertex[>..<] = [];
-var mesh_indices: u32[>..<] = [];
+var mesh_draws: MeshDraw[>..<] = [];
+var mesh_triangles = 0;
+var refs: u32[>..<] = [];
+var warned_instances = false;
 var batches: Batch[>..<] = [];
 var paints: PaintGPU[>..<] = [];
 var paint_hashes: u64[>..<] = [];          // by paint; the frame's paints are shared by a hash table
@@ -361,7 +390,7 @@ var warned_ramps = false;
 // What the last end() drew.
 struct Stats { instances: i64, triangles: i64, draws: i64, paints: i64,
                ramps: i64,      // gradient ramps baked this frame (ones kept from before are not counted)
-               bytes: i64,      // uploaded: instances, mesh vertices and indices, paints, clips
+               bytes: i64,      // uploaded: instances, mesh vertices and draws, references, paints, clips
                passes: i64, clips: i64 }
 var last_stats: Stats;
 
@@ -428,7 +457,9 @@ fn begin_into(target: gfx::Texture, clear: bool, clear_color: Color, samples: i6
     state.pass = passes.len - 1;
     instances.resize(0);
     mesh_vertices.resize(0);
-    mesh_indices.resize(0);
+    mesh_draws.resize(0);
+    mesh_triangles = 0;
+    refs.resize(0);
     batches.resize(0);
     saved.resize(0);
     paints.resize(0);
@@ -512,14 +543,9 @@ fn ensure_renderer() {
     renderer = Renderer { opened: gfx::open_count() };
     let modes: i32[4] = [gfx::BLEND_PREMULTIPLIED, gfx::BLEND_ADD, gfx::BLEND_MULTIPLY,
                          gfx::BLEND_NONE];
-    let mesh_vs = embed_shader("src/shaders/mesh.vert");
-    let mesh_fs = embed_shader("src/shaders/mesh.frag");
     for mode, i in modes {
         renderer.pipelines[i] = gfx::pipeline(vs, fs, gfx::PipelineDesc { blend: mode });
         renderer.solid_pipelines[i] = gfx::pipeline(vs, solid_fs, gfx::PipelineDesc { blend: mode });
-        var mesh = gfx::PipelineDesc { blend: mode };
-        mesh.formats[2] = gfx::VERTEX_UBYTE4_NORM;      // the color's bytes
-        renderer.mesh_pipelines[i] = gfx::pipeline(mesh_vs, mesh_fs, mesh);
     }
     let filters: i32[2] = [gfx::LINEAR, gfx::NEAREST];
     let wraps: i32[3] = [gfx::REPEAT, gfx::MIRROR, gfx::CLAMP];
@@ -541,10 +567,11 @@ fn ensure_renderer() {
 }
 
 // Puts `data` in a buffer of at least its size, made again larger when it
-// has outgrown the one there.
+// has outgrown the one there. With no data, the buffer is made all the
+// same if there is none, since the shape pipeline binds every one.
 fn upload(b: gfx::Buffer&, capacity: i64&, usage: i64, data: const u8[:]) {
-    if data.len == 0 { return; }
-    if data.len > capacity {
+    if data.len == 0 && capacity > 0 { return; }
+    if data.len > capacity || capacity == 0 {
         if capacity > 0 { gfx::release(b); }
         capacity = max(data.len, max(capacity * 2, 16384));
         b = gfx::buffer(usage, capacity, data);
@@ -600,8 +627,8 @@ struct Bound {
     pipeline: u32 = 0,
     textures: u32[4] = [0; 4],      // the fragment stage's, by slot, with their samplers
     samplers: u32[4] = [0; 4],
-    storage: u32[3] = [0; 3],       // VERTEX 0, FRAGMENT 0, FRAGMENT 1
-    geometry: u32 = 0,              // the mesh vertex buffer, with the index buffer
+    storage: u32[5] = [0; 5],       // VERTEX 0 to 2, FRAGMENT 0 and 1
+    geometry: u32 = 0,              // the reference (vertex) buffer
     frame: FrameUniforms = FrameUniforms { .. },
     has_frame: bool = false,
     blend: BlendUniforms = BlendUniforms { .. },
@@ -623,28 +650,32 @@ fn bind_fragment_texture(slot: i64, t: gfx::Texture, s: gfx::Sampler) {
     }
 }
 fn bind_storage(stage: i64, slot: i64, b: gfx::Buffer) {
-    let i = if stage == gfx::VERTEX { 0 } else { 1 + slot };
+    let i = if stage == gfx::VERTEX { slot } else { 3 + slot };
     if bound.storage[i] != b.id {
         gfx::bind_storage_buffer(stage, slot, b);
         bound.storage[i] = b.id;
     }
 }
-fn bind_geometry() {
-    if bound.geometry != renderer.vertices.id {
-        gfx::bind_vertex_buffer(renderer.vertices);
-        gfx::bind_index_buffer(renderer.indices, 4);
-        bound.geometry = renderer.vertices.id;
+// What shape.vert reads, for both the shape pipelines.
+fn bind_vertex_stage(view: float4) {
+    if bound.geometry != renderer.refs.id {
+        gfx::bind_vertex_buffer(renderer.refs);
+        bound.geometry = renderer.refs.id;
     }
+    bind_storage(gfx::VERTEX, 0, renderer.instances);
+    bind_storage(gfx::VERTEX, 1, renderer.vertices);
+    bind_storage(gfx::VERTEX, 2, renderer.mesh_draws);
+    push_frame(FrameUniforms { view: view });
 }
 fn push_frame(u: FrameUniforms) {
-    if !bound.has_frame || bound.frame.base != u.base || bound.frame.mode != u.mode || bound.frame.view != u.view {
+    if !bound.has_frame || bound.frame.view != u.view {
         gfx::uniforms(gfx::VERTEX, 0, u);
         bound.frame = u;
         bound.has_frame = true;
     }
 }
 fn push_blend(u: BlendUniforms) {
-    if !bound.has_blend || bound.blend.blend != u.blend || bound.blend.clip != u.clip {
+    if !bound.has_blend || bound.blend.blend != u.blend {
         gfx::uniforms(gfx::FRAGMENT, 0, u);
         bound.blend = u;
         bound.has_blend = true;
@@ -652,16 +683,18 @@ fn push_blend(u: BlendUniforms) {
 }
 
 fn flush_batches() {
-    last_stats = Stats { instances: instances.len, triangles: mesh_indices.len / 3,
+    last_stats = Stats { instances: instances.len, triangles: mesh_triangles,
                          draws: batches.len, paints: paints.len - 1, ramps: ramps_baked,
                          bytes: instances.len * INSTANCE_SIZE + bytes_of(mesh_vertices).len +
-                                mesh_indices.len * 4 + paints.len * PAINT_SIZE + clips.len * CLIP_SIZE,
+                                mesh_draws.len * MESH_DRAW_SIZE + refs.len * 4 + paints.len * PAINT_SIZE +
+                                clips.len * CLIP_SIZE,
                          passes: passes.len, clips: clips.len - 1 };
     ensure_renderer();
     if batches.len > 0 {
+        upload(renderer.refs, renderer.ref_bytes, gfx::BUFFER_VERTEX, bytes_of(refs));
         upload(renderer.instances, renderer.instance_bytes, gfx::BUFFER_STORAGE, bytes_of(instances));
-        upload(renderer.vertices, renderer.vertex_bytes, gfx::BUFFER_VERTEX, bytes_of(mesh_vertices));
-        upload(renderer.indices, renderer.index_bytes, gfx::BUFFER_INDEX, bytes_of(mesh_indices));
+        upload(renderer.vertices, renderer.vertex_bytes, gfx::BUFFER_STORAGE, bytes_of(mesh_vertices));
+        upload(renderer.mesh_draws, renderer.mesh_draw_bytes, gfx::BUFFER_STORAGE, bytes_of(mesh_draws));
         upload(renderer.paints, renderer.paint_bytes, gfx::BUFFER_STORAGE, bytes_of(paints));
         upload(renderer.clips, renderer.clip_bytes, gfx::BUFFER_STORAGE, bytes_of(clips));
         upload_ramps();
@@ -715,36 +748,24 @@ fn flush_batches() {
             }
             if b.kind == BATCH_SOLIDS {
                 bind_pipeline(renderer.solid_pipelines[b.blend]);
-                bind_storage(gfx::VERTEX, 0, renderer.instances);
-                push_frame(FrameUniforms { view: view, base: b.first as u32, mode: SHAPE_INTERIOR });
-                push_blend(BlendUniforms { blend: b.blend as u32, clip: 0 });
-                gfx::draw(b.count * 6);
+                bind_vertex_stage(view);
+                push_blend(BlendUniforms { blend: b.blend as u32 });
+                gfx::draw(b.count, 1, b.first, 0);
                 continue;
             }
             let image = if b.texture.id == 0 { renderer.white } else { b.texture };
+            bind_pipeline(renderer.pipelines[b.blend]);
+            bind_vertex_stage(view);
             bind_fragment_texture(0, ramps, linear);
             bind_fragment_texture(1, image, renderer.samplers[b.sampler]);
-            let shapes = b.kind == BATCH_SHAPES || b.kind == BATCH_RINGS;
-            if shapes {
-                bind_pipeline(renderer.pipelines[b.blend]);
-                bind_storage(gfx::VERTEX, 0, renderer.instances);
-                bind_fragment_texture(2, glyphs, linear);
-                bind_fragment_texture(3, mask, linear);
-            } else {
-                bind_pipeline(renderer.mesh_pipelines[b.blend]);
-                bind_geometry();
-                bind_fragment_texture(2, mask, linear);
-            }
+            bind_fragment_texture(2, glyphs, linear);
+            bind_fragment_texture(3, mask, linear);
             bind_storage(gfx::FRAGMENT, 0, renderer.paints);
             bind_storage(gfx::FRAGMENT, 1, renderer.clips);
-            // A mesh batch's shader has no use for the base: 0, so that
-            // mesh batches in a row share one push.
-            push_frame(FrameUniforms { view: view, base: if shapes { b.first as u32 } else { 0 },
-                                       mode: if b.kind == BATCH_RINGS { SHAPE_RING } else { SHAPE_QUAD } });
-            push_blend(BlendUniforms { blend: b.blend as u32, clip: b.clip });
-            if b.kind == BATCH_SHAPES { gfx::draw(b.count * 6); }
-            else if b.kind == BATCH_RINGS { gfx::draw(b.count * 24); }
-            else { gfx::draw_indexed(b.count, 1, b.first, 0, 0); }
+            push_blend(BlendUniforms { blend: b.blend as u32 });
+            // References are absolute, and read as a vertex attribute, so
+            // the first vertex offsets them alike on every backend.
+            gfx::draw(b.count, 1, b.first, 0);
         }
         gfx::end_pass();
     }
@@ -938,6 +959,13 @@ fn drawing() -> bool {
 fn add(kind: u32, shape_flags: u32, local: Affine, geom: float4, radii: float4, c) {
     guard drawing();
     let flags = if state.aliased { shape_flags | FLAG_ALIASED } else { shape_flags };
+    if instances.len >= MAX_INSTANCES {
+        if !warned_instances {
+            write_stderr(str("gfx2d: more than ", MAX_INSTANCES, " shapes in a frame; the rest are not drawn\n"));
+            warned_instances = true;
+        }
+        return;
+    }
     let k = paint_key(c);
     let m = mul(state.transform, local);
     if in_layer() { note_instance(kind, flags, geom, m); }
@@ -945,18 +973,28 @@ fn add(kind: u32, shape_flags: u32, local: Affine, geom: float4, radii: float4, 
                               kind: kind, flags: flags, geom: geom, radii: radii, color: k.color,
                               lm: float4 { local.a, local.b, local.c, local.d },
                               lt: float2 { local.tx, local.ty }, paint: k.paint, clip: state.clip });
+    let i = instances.len - 1;
     if has_interior(kind, flags, geom, radii, k, m) {
-        batch(BATCH_SOLIDS, instances.len - 1, 1, k);
-        batch(BATCH_RINGS, instances.len - 1, 1, k);
+        batch(BATCH_SOLIDS, shape_refs(i, SHAPE_INTERIOR, 6), 6, k);
+        batch(BATCH_DRAW, shape_refs(i, SHAPE_RING, 24), 24, k);
     } else {
-        batch(BATCH_SHAPES, instances.len - 1, 1, k);
+        batch(BATCH_DRAW, shape_refs(i, SHAPE_QUAD, 6), 6, k);
     }
+}
+
+// The references to n vertices of instance i drawn as `mode`, added to
+// refs; where they start.
+fn shape_refs(i: i64, mode: u32, n: i64) -> i64 {
+    let first = refs.len;
+    for v in n { refs.push(shape_ref(i, mode, v)); }
+    first
 }
 
 // Whether a shape is drawn as a ring and an interior: a rectangle with the
 // color alone, unclipped, not stroked, antialiased and not turned, whose
 // interior (where shape.frag's coverage is 1: a pixel, shape.vert's v_px, or
-// more inside its corners' reach) is solid_min_pixels or more each way.
+// more inside its corners' reach) is solid_min_pixels or more each way, and
+// solid_break_pixels or more in all if the split would interrupt a batch.
 // shape.vert finds the interior again, the same way, for both pieces. The
 // ring's triangles interpolate the local position a little differently from
 // the whole quad, which only an aliased shape's pixel exactly on its edge
@@ -968,7 +1006,12 @@ fn has_interior(kind: u32, flags: u32, geom: float4, radii: float4, k: PaintKey,
     let sy = abs(m.d);
     let px = 0.5 * (sx + sy) / (sx * sy);
     let r = max(max(radii.x, radii.y), max(radii.z, radii.w));
-    (geom.x - r - px) * sx * 2.0 >= solid_min_pixels && (geom.y - r - px) * sy * 2.0 >= solid_min_pixels
+    let w = (geom.x - r - px) * sx * 2.0;
+    let h = (geom.y - r - px) * sy * 2.0;
+    if w < solid_min_pixels || h < solid_min_pixels { return false; }
+    let n = batches.len;
+    let interrupts = n > passes[state.pass].first_batch && batches[n - 1].kind == BATCH_DRAW;
+    !interrupts || w * h >= solid_break_pixels
 }
 
 // The pixels an instance's quad covers (as shape.vert makes it), into the
@@ -989,15 +1032,13 @@ fn note_instance(kind: u32, flags: u32, geom: float4, m: Affine) {
                 float2 { max(max(a.x, b.x), max(c.x, d.x)), max(max(a.y, b.y), max(c.y, d.y)) });
 }
 
-// Puts `count` more instances or indices from `first` in the last batch,
-// or a new one.
+// Puts `count` more references from `first` in the last batch, or a new
+// one.
 fn batch(kind: i64, first: i64, count: i64, k: PaintKey) {
     let blend = k.blend;
     let texture = k.texture;
     let sampler = k.sampler;
     let mask = clip_masks[state.clip];
-    // A mesh batch is under one clip, a uniform; shapes carry theirs.
-    let clip: u32 = if kind == BATCH_MESH { state.clip } else { 0 };
     // A batch is one blend mode and one image. A shape with no image fits
     // any batch of its blend mode (it samples the white texture, or
     // whatever is bound, and ignores it), and a batch with no image yet
@@ -1005,7 +1046,7 @@ fn batch(kind: i64, first: i64, count: i64, k: PaintKey) {
     let n = batches.len;
     if n > passes[state.pass].first_batch {
         let last .= batches[n - 1];
-        if last.kind == kind && last.blend == blend && last.mask == mask && last.clip == clip {
+        if last.kind == kind && last.blend == blend && last.mask == mask {
             if texture.id == 0 || (last.texture == texture && last.sampler == sampler) {
                 last.count += count;
                 return;
@@ -1019,7 +1060,7 @@ fn batch(kind: i64, first: i64, count: i64, k: PaintKey) {
         }
     }
     batches.push(Batch { kind: kind, first: first, count: count, blend: blend, texture: texture,
-                         sampler: sampler, mask: mask, clip: clip });
+                         sampler: sampler, mask: mask });
 }
 
 // --- the current transform -------------------------------------------------------------
@@ -1447,6 +1488,10 @@ fn add_mesh(verts: const TessVertex[:], tris: const u32[:], c, k: f32, local: bo
     let m = state.transform;
     let inv, ok = invert(m);
     let base = mesh_vertices.len as u32;
+    // A record for what the vertices share, unless the last mesh's is the same.
+    let d = MeshDraw { paint: key.paint, clip: state.clip };
+    if mesh_draws.len == 0 || mesh_draws[mesh_draws.len - 1] != d { mesh_draws.push(d); }
+    let draw = (mesh_draws.len - 1) as u32;
     fn byte(x: f32) -> u8 { (saturate(x) * 255.0 + 0.5) as u8 }
     let r = byte(key.color.x);
     let g = byte(key.color.y);
@@ -1462,16 +1507,17 @@ fn add_mesh(verts: const TessVertex[:], tris: const u32[:], c, k: f32, local: bo
             hi = float2 { max(hi.x, pos.x), max(hi.y, pos.y) };
         }
         if local {
-            mesh_vertices.push(MeshVertex { pos: pos, user: v.p, color: color, paint: key.paint });
+            mesh_vertices.push(MeshVertex { pos: pos, user: v.p, color: color, draw: draw });
         } else {
             mesh_vertices.push(MeshVertex { pos: pos, user: if ok { apply(inv, v.p) } else { v.p },
-                                            color: color, paint: key.paint });
+                                            color: color, draw: draw });
         }
     }
     if noting { note_bounds(lo, hi); }
-    let first = mesh_indices.len;
-    for i in tris { mesh_indices.push(base + i); }
-    batch(BATCH_MESH, first, tris.len, key);
+    let first = refs.len;
+    for i in tris { refs.push(REF_MESH | (base + i)); }
+    mesh_triangles += tris.len / 3;
+    batch(BATCH_DRAW, first, tris.len, key);
 }
 
 // The flattened contours in flat_pts, in pixels, filled.

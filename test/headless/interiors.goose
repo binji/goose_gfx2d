@@ -1,5 +1,5 @@
 // Large plain rectangles, which gfx2d draws as a ring and an interior
-// (gfx2d.goose's BATCH_RINGS and BATCH_SOLIDS), against the same drawn
+// (a ring in gfx2d.goose's BATCH_DRAW and BATCH_SOLIDS), against the same drawn
 // whole by the shape shader: the pixels must be the same, with no seam
 // where the pieces meet and nothing drawn twice. An antialiased edge pixel
 // may round a level the other way (the ring's triangles interpolate the
@@ -50,7 +50,9 @@ fn main() {
     let whole = gfx::read_pixels(target);
     let whole_draws = gfx2d::stats().draws;
 
+    // Split wherever one can be, even where it interrupts a batch.
     gfx2d::solid_min_pixels = 48.0;
+    gfx2d::solid_break_pixels = 0.0;
     scene();
     let split = gfx::read_pixels(target);
     let split_draws = gfx2d::stats().draws;

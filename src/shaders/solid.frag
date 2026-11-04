@@ -16,8 +16,9 @@ layout(location = 7) flat in uint v_paint;
 layout(location = 8) flat in uint v_clip;
 layout(location = 9) flat in float v_px;
 layout(location = 10) flat in vec2 v_sc;
+layout(location = 11) in float v_cover;
 
-layout(set = 3, binding = 0) uniform Blend { uint blend; uint batch_clip; };
+layout(set = 3, binding = 0) uniform Blend { uint blend; };
 
 layout(location = 0) out vec4 result;
 

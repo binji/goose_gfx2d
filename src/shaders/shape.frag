@@ -1,8 +1,9 @@
 // The shape pipeline's fragment shader: the shape's signed distance at this
 // pixel (negative inside, in local units), turned into coverage over about
-// one pixel, whatever the transform, times the paint's color. The output
-// suits the batch's blend mode (Frame.blend). The distance functions are
-// Inigo Quilez's.
+// one pixel, whatever the transform, times the paint's color; or a mesh's
+// paint, its alpha carrying the coverage the tessellation gave its vertices
+// (1 inside, falling to 0 across the fringe). The output suits the batch's
+// blend mode (Blend.blend). The distance functions are Inigo Quilez's.
 #include "shape.glsl"
 #include "paint.glsl"
 #include "sdf.glsl"
@@ -19,6 +20,7 @@ layout(location = 7) flat in uint v_paint;
 layout(location = 8) flat in uint v_clip;
 layout(location = 9) flat in float v_px;
 layout(location = 10) flat in vec2 v_sc;
+layout(location = 11) in float v_cover;
 
 layout(set = 2, binding = 0) uniform sampler2D ramp;
 layout(set = 2, binding = 1) uniform sampler2D image;
@@ -31,13 +33,27 @@ layout(std430, set = 2, binding = 5) readonly buffer Clips { Clip clips[]; };
 // inside, GLYPH_DIST_SCALE per pixel of distance.
 const float GLYPH_ON_EDGE = 128.0 / 255.0;
 const float GLYPH_DIST_SCALE = 128.0 / 6.0 / 255.0;
-layout(set = 3, binding = 0) uniform Blend { uint blend; uint batch_clip; };
+layout(set = 3, binding = 0) uniform Blend { uint blend; };
 
 layout(location = 0) out vec4 result;
 
 #include "clip_coverage.glsl"
 
 void main() {
+    // v_kind is flat, so each branch is uniform over a primitive, and the
+    // derivatives the image's sampling takes stay defined.
+    if (v_kind == KIND_MESH) {
+        vec4 tint = vec4(v_color.rgb, v_cover);
+        vec4 c;
+        if (v_paint == 0u && v_clip == 0u) {
+            c = vec4(tint.rgb * tint.a, tint.a);
+        } else {
+            c = paint_color(paints[v_paint], tint, v_user, v_user, gl_FragCoord.xy, ramp, image)
+                * clip_coverage(v_clip, gl_FragCoord.xy);
+        }
+        result = blend_out(c, blend);
+        return;
+    }
     vec2 p = v_local;
     float px = v_px;
     vec2 sc = v_sc;

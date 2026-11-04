@@ -180,5 +180,19 @@ fn main() {
     let s = gfx2d::stats();
     print("order: ", at(2, 2), " ", at(7, 7), " ", at(10, 10), "; ", s.instances, " instances, ",
           s.triangles > 0, " triangles, ", s.draws, " draws");
+
+    // Paths under clips of their own, with shapes between them: still one
+    // draw, each clipped by its own clip.
+    let whole: float2[4] = [float2 { 0, 0 }, float2 { W, 0 }, float2 { W, W }, float2 { 0, W }];
+    gfx2d::draw_into(target, gfx2d::BLACK) {
+        gfx2d::clip_rect(0, 0, 64, 64) { gfx2d::polygon(whole, gfx2d::LIME); };
+        gfx2d::clip_rect(64, 64, 64, 64) { gfx2d::rect(0, 0, W, W, gfx2d::RED); };
+        gfx2d::clip_rect(64, 0, 64, 64) { gfx2d::polygon(whole, gfx2d::BLUE); };
+        gfx2d::circle(32, 96, 4, gfx2d::WHITE);
+    };
+    px = gfx::read_pixels(target);
+    let c = gfx2d::stats();
+    print("clipped paths among shapes: ", at(32, 32), " ", at(96, 96), " ", at(96, 32), " ", at(32, 96),
+          " ", at(20, 96), "; ", c.draws, " draws");
     gfx::close();
 }

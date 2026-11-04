@@ -19,4 +19,5 @@ gradient fill: true true hole 0,0,0,255
 mesh: the fill's pixels true, 24 triangles
 rounded rect path, per-corner radii: ok
 rounded rect path against the shape: 0 pixels disagree
-order: 255,0,0,255 0,255,0,255 0,0,255,255; 2 instances, true triangles, 3 draws
+order: 255,0,0,255 0,255,0,255 0,0,255,255; 2 instances, true triangles, 1 draws
+clipped paths among shapes: 0,255,0,255 255,0,0,255 0,0,255,255 255,255,255,255 0,0,0,255; 1 draws

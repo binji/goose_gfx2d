@@ -32,9 +32,8 @@ are later redesigns, not dependencies.
   drawn from signed distance functions in the fragment shader, so edges stay
   smooth under any affine transform. Paths get an anti-aliased fringe, and a
   canvas can opt into MSAA.
-* **Few draw calls.** Shapes, glyphs and images share one pipeline and one
-  instance buffer, and a batch ends only when the texture or blend state
-  changes.
+* **Few draw calls.** Shapes, glyphs, images and paths share one pipeline,
+  and a batch ends only when the texture or blend state changes.
 * **Follows Goose's memory model.** The library uses no heap. Per-frame data
   lives in grow-shrink global arrays that are emptied, not freed, each frame.
   Paths are plain growable arrays that the caller owns.
@@ -607,9 +606,9 @@ and ends with it.
   * Each is a 64-byte clip record (the pixel-to-clip transform, its kind,
     half extents and radii) in a per-frame storage buffer, with its parent
     clip.
-  * Every shape instance carries the index of the clip it was drawn under.
-    Every mesh batch carries one in a uniform, which keeps mesh vertices at
-    24 bytes.
+  * Every shape instance carries the index of the clip it was drawn under,
+    and every mesh drawn a record of its paint and clip that its vertices
+    name, which keeps mesh vertices at 24 bytes.
   * The fragment shaders multiply coverage by the clip chain's coverage
     (`clip_coverage.glsl`). That's the clip's distance function,
     antialiased with the pixel size taken from the clip transform's
@@ -710,18 +709,21 @@ and ends with it.
 
 ```
 draw calls ─► instance records (Goose, global grow-shrink arrays)
-              mesh vertices / indices (tessellated paths)
+              mesh vertices and draws (tessellated paths)
+              references (a u32 a vertex, to either)
               paint records, ramp atlas rows, glyph atlas uploads
-end / flush ─► one storage-buffer upload per kind
-              ─► for each batch run: bind textures, draw_instanced / draw_indexed
+end / flush ─► one buffer upload per kind
+              ─► for each batch run: bind textures, draw
 ```
 
-* **Two pipelines.** `shape` draws instanced quads with vertex pulling from
-  a storage buffer of `ShapeInstance` records. It handles every analytic
-  primitive, glyphs and images. `mesh` draws indexed triangles for
-  tessellated paths and user geometry. Both index the same `PaintGPU`
-  storage buffer and share one fragment-shader paint function, kept in a
-  `paint.glsl` that both include.
+* **One pipeline.** `shape` draws a stream of `u32` references, one a
+  vertex: a corner of a quad around a shape instance, pulled from a storage
+  buffer of `Instance` records (every analytic primitive, glyphs and
+  images), or a vertex of a tessellated path, pulled from a storage buffer
+  of mesh vertices. The fragment shader branches on a flat kind, uniform
+  per primitive. Both kinds index the same `PaintGPU` storage buffer and
+  share one paint function, `paint.glsl`. (It began as two pipelines,
+  `shape` and `mesh`, and a run of one broke the other's batch.)
 * **Instance record** (sketch, about 96 bytes, packed to std430):
   the matrix rows, the shape kind and flags, a rectangle or half-extents,
   four corner radii or arc angles, stroke width, a clip SDF index, and a

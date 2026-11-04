@@ -174,7 +174,7 @@ where it does.
     each fill's stretches by edge; the fringe it had before was cheaper
     because it fringed every edge.
 
-11. **Shapes and paths break each other's batches.** Shapes are instances
+11. ~~**Shapes and paths break each other's batches.**~~ Done. Shapes are instances
     pulled from a storage buffer by the `shape` pipeline; paths are
     triangles from a vertex buffer by the `mesh` pipeline; a run of one
     ends the other's batch, so a UI of panels with a chart each draws
@@ -203,6 +203,40 @@ where it does.
     glyph batches and the paths in one run); `circles` and `path_fills`
     within 10% in `record`, `end` and `gpu`; every headless test and the
     showcase's screenshots unchanged.
+    *As done:* as above, with the mesh's paint and clip in a `MeshDraw`
+    record (8 bytes, shared by a mesh's vertices and reused while it is
+    the same) that each vertex names in place of its paint, so mesh
+    vertices stay 24 bytes and meshes split on nothing shapes do not.
+    `mesh.vert` and `mesh.frag` are gone; a mesh's alpha is a smooth
+    varying of its own beside the flat color. The interior split
+    (`BATCH_SOLIDS`) was what doubled `ui_scene`'s draws to 240 since
+    the item was written; it now splits a rectangle that interrupts a
+    batch only at 65,536 pixels or more (`solid_break_pixels`), so a
+    background or a full-screen fill is still split and a panel is not.
+    *Measured* (ms, before to after, medians of three rounds, alternating;
+    the RTX 3070 Ti machine, Windows): `ui_scene` 240 draws to 2 and
+    `mixed_shapes` 117 to 2. But the check is not met: `circles` `end`
+    0.18 to 0.25 and `gpu` 0.26 to 0.28 on Vulkan, 0.37 to 0.50 and 0.45
+    to 0.53 on D3D12; `path_fills` 0.35 to 0.38 and 0.40 to 0.48 on
+    Vulkan, 0.68 to 0.81 and 0.64 to 0.82 on D3D12; and `ui_scene`, for
+    all its draws saved, `end` 0.28 to 0.23 and `gpu` 0.31 to 0.38 on
+    Vulkan, 0.55 to 0.62 and 0.54 to 0.63 on D3D12 (on Arch in WSL2,
+    through dzn, where a draw costs more, its `end` 5.03 to 2.19). So
+    the frame is cheaper for the driver but costs about 0.1 ms more to
+    upload and draw. Run without uploading the references, `circles` is
+    back to the old times: a shape's six references (24 bytes, 1.1 MB to
+    1.4 MB for `circles`) and the upload call they add are the cost, with
+    the heavier vertex shader. *Tried instead:* a slot of six vertices a
+    `u32`, found from `gl_VertexIndex` and a base pushed per batch, a
+    shape one slot (4 bytes) and a mesh one per two triangles of indices
+    pulled from a storage buffer. It uploaded less for shapes (`circles`
+    1.2 MB) but was no faster for them, and slower for paths (`path_fills`
+    `gpu` 0.52 on Vulkan, 0.94 on D3D12; an index fetched a vertex, and
+    the slots and padding 0.3 MB more), so it was dropped. What would
+    win the time back is fewer, larger uploads (one buffer for the
+    frame's storage, at offsets), not fewer bytes. The headless
+    showcase's screenshots differ in 28 channels of 3.7 million, by one
+    level.
 
 12. **No color filter on a layer.** Grayscale, sepia, hue rotation, a
     brightness or contrast change, or a tint of a whole group (a disabled

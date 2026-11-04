@@ -1,5 +1,6 @@
 // What shape.vert and shape.frag share: one shape instance, as gfx2d.goose's
-// Instance lays it out (std430: 112 bytes), and the shape kinds and flags.
+// Instance lays it out (std430: 112 bytes), one vertex of a mesh and the
+// record of the draw it came from, and the shape kinds and flags.
 //
 // Every shape is drawn in its own local space, centered on the origin; m
 // and t take local space to pixels, lm and lt to the space it was drawn in
@@ -18,6 +19,8 @@
 //                 place in the atlas, x, y, w, h, in the atlas's pixels,
 //                 which local space is in; its texels a distance field,
 //                 or with FLAG_COVERAGE coverage, a texel to a pixel
+//   KIND_MESH     not an instance's: what shape.vert tells shape.frag of a
+//                 mesh's triangle, painted as its vertices say
 //
 // geom.z is a stroke's width, with FLAG_STROKE: the outline of the shape,
 // centered on its edge, rather than the shape.
@@ -41,6 +44,30 @@ struct Instance {
     uint clip;      // the clip's index in clips[]; 0: none
 };
 
+// A vertex of a tessellated path, as gfx2d.goose's MeshVertex lays it out
+// (std430: 24 bytes): in pixels, with the point in the space it was drawn
+// in (for its paint), its color (sRGB, straight, its alpha times the
+// coverage there; four bytes, red the lowest) and its draw's record.
+struct MeshVertex {
+    vec2 pos;
+    vec2 user;
+    uint color;
+    uint draw;      // in draws[]
+};
+
+// What every vertex of one mesh drawn shares (gfx2d.goose's MeshDraw).
+struct MeshDraw {
+    uint paint;     // in paints[]; 0: the color alone
+    uint clip;      // in clips[]; 0: none
+};
+
+// The vertex stream is one u32 a vertex, a reference (gfx2d.goose's
+// shape_ref and mesh_ref): with REF_MESH, the index of a vertex in the mesh
+// vertices; without, an instance's index above REF_SHIFT, the drawing of
+// it (SHAPE_*) and which of that drawing's vertices this is.
+const uint REF_MESH = 0x80000000u;
+const uint REF_SHIFT = 7u;
+
 const uint KIND_RECT = 0u;
 const uint KIND_ELLIPSE = 1u;
 const uint KIND_PIE = 2u;
@@ -48,6 +75,7 @@ const uint KIND_ARC = 3u;
 const uint KIND_ARC_BUTT = 4u;
 const uint KIND_GLYPH = 5u;
 const uint KIND_SHADOW = 6u;
+const uint KIND_MESH = 7u;
 
 const uint FLAG_STROKE = 1u;
 const uint FLAG_HARD_LEFT = 2u;
