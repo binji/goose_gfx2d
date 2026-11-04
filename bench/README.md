@@ -68,6 +68,7 @@ where it shows:
 | `text_page` | glyph layout and drawing with a warm atlas |
 | `text_wrapped` | word wrapping |
 | `text_labels` | short text at many sizes and angles |
+| `text_glow` | the same with a soft shadow: a glow instance under each glyph |
 | `glyph_raster` | rasterizing glyph distance fields: the first frame of new text |
 | `clips` | analytic clips: the clip chain in every fragment |
 | `path_clips` | path clips: a mask pass each |

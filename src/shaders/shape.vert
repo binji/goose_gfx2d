@@ -87,6 +87,7 @@ void main() {
         extent = vec2(s.geom.x + s.geom.w);
     }
     if ((s.flags & FLAG_STROKE) != 0u) extent += vec2(s.geom.z * 0.5);
+    if ((s.flags & FLAG_GLOW) != 0u) extent += vec2(s.geom.z);
     if (s.kind == KIND_SHADOW) extent = s.geom.xy + 3.0 * s.geom.z;
     // A pixel and a half in local units, along each local axis.
     vec2 scales = vec2(length(s.m.xy), length(s.m.zw));

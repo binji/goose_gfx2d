@@ -63,6 +63,9 @@ let FLAG_ALIASED: u32 = 32;
 // A glyph's atlas texels are coverage, drawn one to a pixel (text.goose's
 // small text), not a distance field.
 let FLAG_COVERAGE: u32 = 64;
+// A glyph's glow: its distance field's outside, from 1 at the edge to 0 at
+// geom.z (local units), the quad grown by it.
+let FLAG_GLOW: u32 = 128;
 
 // One shape, as the shaders read it from a storage buffer: std430 lays
 // these fields out with no padding, 112 bytes.

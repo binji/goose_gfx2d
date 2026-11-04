@@ -18,7 +18,8 @@
 //   KIND_GLYPH    a glyph of the atlas: geom.xy half its size; radii its
 //                 place in the atlas, x, y, w, h, in the atlas's pixels,
 //                 which local space is in; its texels a distance field,
-//                 or with FLAG_COVERAGE coverage, a texel to a pixel
+//                 or with FLAG_COVERAGE coverage, a texel to a pixel;
+//                 with FLAG_GLOW, its glow, reaching geom.z past its edge
 //   KIND_MESH     not an instance's: what shape.vert tells shape.frag of a
 //                 mesh's triangle, painted as its vertices say
 //
@@ -84,3 +85,4 @@ const uint FLAG_HARD_RIGHT = 8u;
 const uint FLAG_HARD_BOTTOM = 16u;
 const uint FLAG_ALIASED = 32u;
 const uint FLAG_COVERAGE = 64u;
+const uint FLAG_GLOW = 128u;

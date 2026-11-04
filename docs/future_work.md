@@ -307,7 +307,7 @@ where it does.
     each; text in one is 2 draws under `pixel_canvas` (the text, and the
     canvas).
 
-14. **No text glow, and no soft text shadow.** An outline exists
+14. ~~**No text glow, and no soft text shadow.**~~ Done. An outline exists
     (`TextStyle.outline`); a glow (a soft halo, for game titles, HUD text
     over a scene, focused labels) does not, nor a soft drop shadow: a
     shadow today is the text drawn again, offset, with hard edges (as
@@ -336,6 +336,22 @@ where it does.
     are the halo's moved by the offset; that a letter's shadow is under
     its neighbor, not over it. `text_labels` with a glow within twice its
     time.
+    *As done:* as planned, the reach clamped to `GLYPH_PAD` (the docs
+    say a wider glow is a layer with a blur). `GlyphEdit.glow` colors a
+    glyph's glow in `text_glyphs`, whose block is still called once a
+    glyph; its glyphs wait in an array until the string's glows are
+    added. Bitmap fonts' glyphs have no glow. goose_imgui's
+    `text_shadow` is not changed here. *Measured:*
+    `test/headless/text_glow.goose`: red falls off monotonically from an
+    I's edge and is 0 past the reach (and past 4 px when 100 is asked
+    at 32 px), no red on the I's fully covered pixels; the offset glow
+    is the halo moved, to the level; with a shadow cast left, the first
+    l's stem keeps its fully covered pixels white (drawn glyph by glyph,
+    2 of them went blue); small text keeps its glyphs' full pixels;
+    `text_glyphs` moves the glow with its glyph to the level. New bench
+    case `text_glow`, `text_labels` with a shadow on every glyph: 1.94
+    ms a frame against 1.39 on Windows D3D12 (1.4x; 18,000 instances,
+    still 1 draw).
 
 15. **Every layer in a frame holds a texture the size of the target.**
     A layer's texture comes from the pool for the whole frame (`pooled`

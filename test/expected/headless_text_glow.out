@@ -1,0 +1,6 @@
+halo: falls off true, none past the reach true, glowing at the edge true, the glyph's own pixels red 0; 1 draw
+offset: the halo moved, within 0
+shadow: 2 stems 8 apart; the first stem shadowed 0, its own shadow left of it true
+small: its glyphs' full pixels kept true, glowing around them true
+clamped: falls off true, none past 4 px true
+text_glyphs: the glow moved with its glyph, within 0; colored blue true

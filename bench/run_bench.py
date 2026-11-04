@@ -47,6 +47,7 @@ CASES = {
     "text_page": "70 lines of 14px text, about 9,000 glyphs",
     "text_wrapped": "the same as one paragraph wrapped to 1,900px",
     "text_labels": "1,000 labels at random sizes, turned",
+    "text_glow": "the same, each with a soft shadow (a glow, offset)",
     "glyph_raster": "162 glyphs rasterized again from an empty atlas",
     "clips": "100 rounded-rect clips, 100 circles in each",
     "path_clips": "20 star-shaped path clips, 50 rects in each",

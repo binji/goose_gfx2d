@@ -362,6 +362,21 @@ fn text_labels() {
     }
 }
 
+// The same with a soft shadow each: a glow offset down and right.
+fn text_glow() {
+    seed(12);
+    for i in 1000 {
+        gfx2d::translate(rand(0, W), rand(0, H)) {
+            gfx2d::rotate(rand(-0.3, 0.3)) {
+                let size = rand(10, 40);
+                gfx2d::text(0, 0, "Label 1234", gfx2d::TextStyle { size: size, glow: size / 10,
+                                                                   glow_color: gfx2d::rgba(0x000000, 0.6),
+                                                                   glow_offset: float2 { 2, 2 } }, rand_color());
+            };
+        };
+    }
+}
+
 // Every glyph of the font rasterized again each frame: the atlas emptied
 // first. What the first frame with new text costs.
 fn glyph_raster() {
@@ -570,6 +585,7 @@ fn main() {
     run("text_page") { f => text_page(); };
     run("text_wrapped") { f => text_wrapped(); };
     run("text_labels") { f => text_labels(); };
+    run("text_glow") { f => text_glow(); };
     run("glyph_raster") { f => glyph_raster(); };
     run("clips") { f => clips(); };
     run("path_clips") { f => path_clips(); };

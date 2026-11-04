@@ -561,6 +561,22 @@ width, which avoids the flicker that sub-pixel strokes cause.
     (gradient text, textured text, blend modes).
   * `outline` draws the glyph's distance field as a stroke. Its width is
     limited by the spread: about 6 px × size / 48.
+  * `glow` (a reach in pixels), `glow_color` and `glow_offset` draw a
+    second instance of each glyph under it, `FLAG_GLOW`, its quad grown
+    by the reach, whose coverage is the field's distance outside the
+    edge mapped from 1 there to 0 at the reach by a smoothstep (soft
+    even with antialiasing off). Offset down and right in a dark color,
+    it is a soft drop shadow. The glows of a whole string are added
+    before its glyphs, so that no letter's glow or shadow covers the
+    letter before it; the same pipeline and atlas draw both, so it is
+    still one draw. The field reaches 6 texels at 48 px, an eighth of
+    the em, so the reach is clamped there (4 px at 32 px); a wider glow
+    is a layer with a blur. Small text's coverage glyphs glow from the
+    distance glyph, its pen on theirs. Bitmap fonts have no field, and
+    no glow. `text_glyphs` moves, scales and turns a glyph's glow with
+    it (the offset kept unturned), and `GlyphEdit.glow` colors it.
+    `text_glow` (1,000 labels, each glyph shadowed) takes 1.4 times
+    `text_labels`'s frame on Windows D3D12.
   * Under a translation-only transform, the baseline is snapped to whole
     pixels.
   * Small text is rasterized at its size. A distance field rasterized at
@@ -730,7 +746,7 @@ and ends with it.
     the target's size changes or gfx is reopened. One left unused for
     eight frames is released, or for two if it is not the target's size,
     so a window resized does not keep every size it passed through.
-* **Later:** a color-matrix filter, glow, scissor for axis-aligned
+* **Later:** scissor for axis-aligned
   rectangle clips (cheaper than the shader, but without antialiasing at
   fractional edges), and layers the size of their contents rather than of
   the target.

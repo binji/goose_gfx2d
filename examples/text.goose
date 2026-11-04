@@ -1,5 +1,6 @@
 // gfx2d's text: sizes, alignment, wrapping, paints on text, outlines,
-// turning and scaling, and a font of the program's own.
+// a glow and a soft shadow, turning and scaling, and a font of the
+// program's own.
 //
 //   goose examples/text.goose
 //   goose examples/text.goose -- --frames 60 --screenshot text.png --font path/to/font.ttf
@@ -56,6 +57,13 @@ fn main() {
             gfx2d::text(30, 20, "gfx2d text", outlined, gfx2d::rgb(0xA8DADC));
             gfx2d::text(30, 20, "gfx2d text", headline,
                         gfx2d::linear(30, 0, 330, 0, accent, gfx2d::rgb(0x457B9D)));
+
+            // A glow, pulsing, and a soft shadow: the glow offset, dark.
+            gfx2d::text(440, 30, "glow", gfx2d::TextStyle { size: 40, glow: 4 + sin(t * 3),
+                                                           glow_color: accent }, paper);
+            gfx2d::text(590, 30, "shadow", gfx2d::TextStyle { size: 40, glow: 4,
+                                                             glow_color: gfx2d::rgba(0x000000, 0.45),
+                                                             glow_offset: float2 { 3, 3 } }, ink);
 
             // Sizes from 8 to 32 pixels.
             var y = 100.0;

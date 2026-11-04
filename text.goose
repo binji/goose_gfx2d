@@ -524,6 +524,11 @@ struct TextStyle {
     letter_spacing: f64 = 0.0,      // pixels added after each character
     wrap_width: f64 = 0.0,          // lines broken at spaces to fit; 0: only at newlines
     outline: f64 = 0.0,             // > 0: the glyphs' outline, this many pixels wide, not the glyphs
+    glow: f64 = 0.0,                // > 0: a glow under the glyphs, reaching this many pixels past
+                                    // their edges (at most an eighth of the em)
+    glow_color: Color = Color { 0.0, 0.0, 0.0, 1.0 },
+    glow_offset: float2 = float2 { 0.0, 0.0 },  // the glow moved: down and right, in a dark
+                                                // color, a soft drop shadow
 }
 
 // The UTF-8 character at s[i], and where the next starts. A byte that does
@@ -880,14 +885,32 @@ fn text(x: f64, y: f64, s: const u8[:], size: f64, c) {
     text(x, y, s, TextStyle { size: size }, c);
 }
 
-// s at (x, y) as `style` lays it out, painted with a Color or a Paint.
+// The glyphs of a glowing string, kept to be added after all its glows.
+struct HeldGlyph { q: GlyphQuad, color: Color }
+var held_glyphs: HeldGlyph[>..<] = [];
+
+// s at (x, y) as `style` lays it out, painted with a Color or a Paint. A
+// glow is drawn under the whole string, so that no letter's covers the
+// letter before it.
 fn text(x: f64, y: f64, s: const u8[:], style: TextStyle, c) {
-    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2, sheet => add_glyph(flags, local, g1, g2, sheet, c); };
+    if !glowing(style) {
+        place_glyphs(x, y, s, style) { byte, line, q, glow => add_glyph(q, c); };
+        return;
+    }
+    held_glyphs.resize(0);
+    place_glyphs(x, y, s, style) { byte, line, q, glow =>
+        if glow.flags != 0 { add_glyph(glow, style.glow_color); }
+        held_glyphs.push(HeldGlyph { q, WHITE });
+    };
+    for h in held_glyphs { add_glyph(h.q, c); }
 }
+
+fn glowing(style: TextStyle) -> bool { style.glow > 0.0 && style.glow_color.a > 0.0 }
 
 // A glyph text_glyphs is about to draw, and what its block may change:
 // moved by `offset`, scaled by `scale` and turned by `turn` (radians,
-// clockwise) about its middle, and its color. `byte` is where its
+// clockwise) about its middle, its color, and its glow's color (the
+// style's glow_color; the glow moves with it). `byte` is where its
 // character starts in s, `line` the line it is on.
 struct GlyphEdit {
     byte: i64 = 0,
@@ -896,39 +919,58 @@ struct GlyphEdit {
     scale: f32 = 1.0,
     turn: f32 = 0.0,
     color: Color = Color { 0.0, 0.0, 0.0, 0.0 },
+    glow: Color = Color { 0.0, 0.0, 0.0, 0.0 },
 }
 
 // s drawn as text(x, y, s, style, c) draws it, each glyph changed first by
 // the block, which gets a GlyphEdit: for text that shakes, waves, pulses
 // or shifts its hue a character at a time. The layout is text's: the
-// changes move only what is drawn.
+// changes move only what is drawn. The block is called once a glyph.
 //   gfx2d::text_glyphs(x, y, s, style, ink) { g => g.offset.y = sin(t * 4.0 + g.byte * 0.5) * 3.0; };
 fn text_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle, c: Color) {
-    place_glyphs(x, y, s, style) { byte, line, local, flags, g1, g2, sheet =>
-        var e = GlyphEdit { byte: byte, line: line, color: c, .. };
+    let glows = glowing(style);
+    held_glyphs.resize(0);
+    place_glyphs(x, y, s, style) { byte, line, q, glow =>
+        var e = GlyphEdit { byte: byte, line: line, color: c, glow: style.glow_color, .. };
         F(&e);
-        var m = local;
+        var edited = q;
+        var edited_glow = glow;
         if e.offset.x != 0.0 || e.offset.y != 0.0 || e.scale != 1.0 || e.turn != 0.0 {
-            // About the glyph's middle: where its quad is centered.
-            let cx = local.tx;
-            let cy = local.ty;
-            m = mul(translation(cx + e.offset.x, cy + e.offset.y),
-                    mul(rotation(e.turn), mul(scaling(e.scale), mul(translation(-cx, -cy), local))));
+            // About the glyph's middle: where its quad is centered. The
+            // glow's offset is kept as it is, unturned.
+            let cx = q.local.tx;
+            let cy = q.local.ty;
+            let change = mul(translation(cx + e.offset.x, cy + e.offset.y),
+                             mul(rotation(e.turn), mul(scaling(e.scale), translation(-cx, -cy))));
+            edited.local = mul(change, q.local);
+            let o = style.glow_offset;
+            edited_glow.local = mul(translation(o.x, o.y), mul(change, mul(translation(-o.x, -o.y), glow.local)));
         }
-        add_glyph(flags, m, g1, g2, sheet, e.color);
+        if glows {
+            if glow.flags != 0 { add_glyph(edited_glow, e.glow); }
+            held_glyphs.push(HeldGlyph { edited, e.color });
+        } else {
+            add_glyph(edited, e.color);
+        }
     };
+    if glows { for h in held_glyphs { add_glyph(h.q, h.color); } }
 }
+
+// A glyph's quad, as place_glyphs gives it: its transform, flags, two
+// geometry words, and a bitmap font's sheet, or none.
+struct GlyphQuad { local: Affine, flags: u32, g1: float4, g2: float4, sheet: gfx::Texture }
 
 // A glyph's quad added: from the atlas, or with a sheet, a bitmap font's
 // cell as an image of it, nearest-sampled (g1 its half size and g2 its
 // texels, local placing it).
-fn add_glyph(flags: u32, local: Affine, g1: float4, g2: float4, sheet: gfx::Texture, c) {
-    if sheet.id == 0 {
-        add(KIND_GLYPH, flags, local, g1, g2, c);
+fn add_glyph(q: GlyphQuad, c) {
+    if q.sheet.id == 0 {
+        add(KIND_GLYPH, q.flags, q.local, q.g1, q.g2, c);
         return;
     }
-    add(KIND_RECT, 0, local, g1, no_radii(), cell_paint(sheet, local, g1, g2, c));
+    add(KIND_RECT, 0, q.local, q.g1, no_radii(), cell_paint(q.sheet, q.local, q.g1, q.g2, c));
 }
+
 // A Color places the cell in the glyph's own space, in texels, as
 // text_glyphs moves and turns it; a Paint in the space the text is drawn
 // in, where its gradient is.
@@ -964,8 +1006,13 @@ fn bitmap_quad(p: PlacedGlyph, left: f64, baseline: f64, style: TextStyle, m: Af
 }
 
 // Each glyph of s as text draws it: where its character starts in s, its
-// line, and its quad (its transform, flags, two geometry words, and a
-// bitmap font's sheet, or none), for the block to add.
+// line, its quad, and its glow's (flags 0: none), for the block to add.
+//
+// A glow is the glyph's distance field drawn with FLAG_GLOW at
+// glow_offset, its reach style.glow pixels: as far as the field reaches,
+// GLYPH_PAD texels at BASE_SIZE, an eighth of the em, past which it is
+// clamped. Small text's coverage glyphs glow from the distance glyph, its
+// pen where theirs is; bitmap fonts' glyphs have no field, and no glow.
 fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
     guard drawing();
     let f = style_font(style);
@@ -982,39 +1029,47 @@ fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
     let pixels = style.size * m.a;
     let small = plain && !stroke && pixels < SMALL_TEXT_SIZE;
     let size_steps = if small { max(round(pixels * SIZE_STEPS), 1.0) as u64 } else { 0 };
+    let glows = glowing(style);
+    let reach = min((style.glow as f32) / k, GLYPH_PAD as f32);
+    let none = GlyphQuad { IDENTITY, 0, float4_0, float4_0, gfx::Texture { 0 } };
+    // The glow of the distance glyph whose pen is at (pen, line_y).
+    fn glow_of(p: PlacedGlyph, pen: f64, line_y: f64, k: f32, reach: f32, style: TextStyle) -> GlyphQuad {
+        let slot = glyph_slot(p.font, p.glyph);
+        if slot.w <= 0 { return GlyphQuad { IDENTITY, 0, float4_0, float4_0, gfx::Texture { 0 } }; }
+        let hw = slot.w * 0.5;
+        let hh = slot.h * 0.5;
+        let o = style.glow_offset;
+        let local = mul(translation(pen + (slot.xoff + hw) * k + o.x, line_y + (slot.yoff + hh) * k + o.y),
+                        scaling(k));
+        GlyphQuad { local, FLAG_GLOW, geom(hw, hh, reach, 0.0), geom(slot.x, slot.y, slot.w, slot.h),
+                    gfx::Texture { 0 } }
+    }
     for l, li in laid_lines {
         let left = line_left(x, l.width, style);
         var line_y = baseline;
         if plain { line_y = (round(line_y * m.a + m.ty) - m.ty) / m.a; }
-        if small {
-            // Each glyph's bitmap texel for pixel, its pen on the nearest
-            // whole pixel, the quad placed in pixels and taken back to the
-            // space the text is drawn in.
-            let base_px = round(line_y * m.a + m.ty);
-            for p in placed_glyphs[l.first..l.end] {
-                if is_bitmap(p.font) {
-                    let sheet, local, g1, g2 = bitmap_quad(p, left, line_y, style, m, plain);
-                    if sheet.id != 0 { F(p.byte, li, local, 0 as u32, g1, g2, sheet); }
-                    continue;
-                }
-                let slot = glyph_slot(p.font, p.glyph, size_steps);
-                if slot.w > 0 {
-                    let hw = slot.w * 0.5;
-                    let hh = slot.h * 0.5;
-                    let cx = round((left + p.x) * m.a + m.tx) + slot.xoff + hw;
-                    let cy = base_px + slot.yoff + hh;
-                    let local = mul(translation((cx - m.tx) / m.a, (cy - m.ty) / m.a), scaling(1.0 / m.a));
-                    F(p.byte, li, local, FLAG_COVERAGE, geom(hw, hh, 0.0, 0.0), geom(slot.x, slot.y, slot.w, slot.h),
-                      gfx::Texture { 0 });
-                }
-            }
-            baseline += lh;
-            continue;
-        }
         for p in placed_glyphs[l.first..l.end] {
             if is_bitmap(p.font) {
                 let sheet, local, g1, g2 = bitmap_quad(p, left, line_y, style, m, plain);
-                if sheet.id != 0 { F(p.byte, li, local, 0 as u32, g1, g2, sheet); }
+                if sheet.id != 0 { F(p.byte, li, GlyphQuad { local, 0, g1, g2, sheet }, none); }
+                continue;
+            }
+            if small {
+                // Each glyph's bitmap texel for pixel, its pen on the
+                // nearest whole pixel, the quad placed in pixels and taken
+                // back to the space the text is drawn in.
+                let slot = glyph_slot(p.font, p.glyph, size_steps);
+                if slot.w > 0 {
+                    let pen_px = round((left + p.x) * m.a + m.tx);
+                    let hw = slot.w * 0.5;
+                    let hh = slot.h * 0.5;
+                    let cx = pen_px + slot.xoff + hw;
+                    let cy = round(line_y * m.a + m.ty) + slot.yoff + hh;
+                    let local = mul(translation((cx - m.tx) / m.a, (cy - m.ty) / m.a), scaling(1.0 / m.a));
+                    let glow = if glows { glow_of(p, (pen_px - m.tx) / m.a, line_y, k, reach, style) } else { none };
+                    F(p.byte, li, GlyphQuad { local, FLAG_COVERAGE, geom(hw, hh, 0.0, 0.0),
+                                              geom(slot.x, slot.y, slot.w, slot.h), gfx::Texture { 0 } }, glow);
+                }
                 continue;
             }
             let slot = glyph_slot(p.font, p.glyph);
@@ -1023,9 +1078,10 @@ fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
                 let hh = slot.h * 0.5;
                 let local = mul(translation(left + p.x + (slot.xoff + hw) * k, line_y + (slot.yoff + hh) * k),
                                 scaling(k));
-                F(p.byte, li, local, if stroke { FLAG_STROKE } else { 0 },
-                  geom(hw, hh, if stroke { (style.outline as f32) / k } else { 0.0 }, 0.0),
-                  geom(slot.x, slot.y, slot.w, slot.h), gfx::Texture { 0 });
+                let glow = if glows { glow_of(p, left + p.x, line_y, k, reach, style) } else { none };
+                F(p.byte, li, GlyphQuad { local, if stroke { FLAG_STROKE } else { 0 },
+                                          geom(hw, hh, if stroke { (style.outline as f32) / k } else { 0.0 }, 0.0),
+                                          geom(slot.x, slot.y, slot.w, slot.h), gfx::Texture { 0 } }, glow);
             }
         }
         baseline += lh;

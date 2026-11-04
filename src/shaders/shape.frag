@@ -108,6 +108,9 @@ void main() {
     }
     float coverage = clamp(0.5 - d / px, 0.0, 1.0) * k;
     if ((v_flags & FLAG_ALIASED) != 0u) coverage = d < 0.0 ? min(k * 1e6, 1.0) : 0.0;
+    // A glow fades from the edge to its reach, soft even with
+    // antialiasing off.
+    if ((v_flags & FLAG_GLOW) != 0u) coverage = 1.0 - smoothstep(0.0, max(v_geom.z, px), d);
     if (v_kind == KIND_SHADOW) coverage = box_shadow(p, v_geom.xy, v_radii.x, max(v_geom.z, 1e-3));
     vec4 c;
     if (v_paint == 0u && v_clip == 0u) {
