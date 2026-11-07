@@ -353,7 +353,7 @@ where it does.
     ms a frame against 1.39 on Windows D3D12 (1.4x; 18,000 instances,
     still 1 draw).
 
-15. **Every layer in a frame holds a texture the size of the target.**
+15. ~~**Every layer in a frame holds a texture the size of the target.**~~ Done.
     A layer's texture comes from the pool for the whole frame (`pooled`
     marks it used until the next frame begins), so a frame with 20 small
     layers keeps 20 textures of 1920x1080x4 bytes, 166 MB, for the cards
@@ -376,6 +376,34 @@ where it does.
     `small_layers` and `blur` show a fraction of today's; every headless
     layer, clip and blur test unchanged, including a layer under a
     rotated clip and a blurred layer at the target's edge.
+    *As done:* as planned, and blurs, backdrop copies and masks are fitted
+    too. The layer's texture is picked when its block closes, so its
+    passes draw into a placeholder until then, passes being records; a
+    block that draws nothing on the target drops its passes outright, the
+    pass it was opened over going on, batches and all. A texture is chosen
+    among those free since the layer's first pass, so an outer layer never
+    takes what a layer inside it used. `pooled_fit` takes the smallest
+    that fits within twice the area: more, and a small layer would keep a
+    large texture alive for good. Every layer now clears with the pass, so
+    the clearing composite is gone, a draw call less a layer. Reads stop
+    at the last texel a texture holds, as the sampler did at the target's
+    edge, so a blurred layer there is the same to the pixel. Fixed on the
+    way: a mode that composites the whole target (`BLEND_KEEP` and the
+    like) read whatever the pool's textures held past what the layer drew
+    (alpha 255 where it should be 0, a blurred `SOURCE_IN` after a frame
+    with a full-target blur); it now finds nothing there. Fitted textures
+    get `POOL_IDLE_OTHER` unless they are the target's size, so a small
+    layer drawn only now and then makes its texture again.
+    *Measured* (`pool_bytes`, 1080p, Windows D3D12, before to after):
+    `small_layers` 622.1 MB to 1.7 MB, `layers` 165.9 to 8.3 (its circles
+    cover the target, so one texture), `blend_layers` 165.9 to 67.6,
+    `path_clips` 41.5 to under 0.1, `blur` 16.1 to 16.1 (a layer over
+    most of the target has nothing to save, so that case does not show a
+    fraction). Draws fall by one a layer: `small_layers` 100 to 80, `layers`
+    60 to 40. Times alternated with the old code over two rounds showed
+    no consistent change. `test/headless/layer_fit.goose` draws
+    19 scenes fitted and at the target's size: no channel differs by more
+    than a level.
 
 16. **A layer can't blur what is behind it.** A frosted panel (a pause
     menu or a ping wheel over the game, a sheet over a scrolled page)

@@ -7,7 +7,7 @@ float clip_coverage(uint i, vec2 pixel) {
     for (int n = 0; n < 16 && i != 0u; n++) {
         Clip k = clips[i];
         if (k.kind == CLIP_MASK) {
-            c *= textureLod(mask, pixel / k.geom.xy, 0.0).r;
+            c *= textureLod(mask, (pixel - k.geom.zw) / k.geom.xy, 0.0).r;
         } else {
             vec2 p = k.m.xy * pixel.x + k.m.zw * pixel.y + k.t;
             float d = k.kind == CLIP_ELLIPSE ? sd_ellipse(p, k.geom.xy)

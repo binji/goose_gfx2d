@@ -147,9 +147,9 @@ def main():
     rows = []
     for line in r.stdout.splitlines():
         if line.startswith("case "):
-            name, frames, rec, end, gpu, inst, tris, draws, nbytes, npasses = line.split()[1:11]
+            name, frames, rec, end, gpu, inst, tris, draws, nbytes, npasses, pool = line.split()[1:12]
             rows.append((name, float(rec), float(end), float(gpu), int(inst), int(tris), int(draws),
-                         int(nbytes), int(npasses)))
+                         int(nbytes), int(npasses), int(pool)))
 
     lines = [
         "# gfx2d benchmark results",
@@ -175,13 +175,13 @@ def main():
         "(uploads and the pass), both CPU; *gpu* is `gfx::flush()`, submitting and "
         "waiting for the GPU.",
         "",
-        "| case | draws what | record | end | gpu | total | instances | triangles | draw calls | passes | uploaded |",
-        "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|",
+        "| case | draws what | record | end | gpu | total | instances | triangles | draw calls | passes | uploaded | pool |",
+        "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|",
     ]
-    for name, rec, end, gpu, inst, tris, draws, nbytes, npasses in rows:
+    for name, rec, end, gpu, inst, tris, draws, nbytes, npasses, pool in rows:
         lines.append(f"| `{name}` | {CASES.get(name, '')} | {rec:.2f} | {end:.2f} | {gpu:.2f} | "
                      f"{rec + end + gpu:.2f} | {inst:,} | {tris:,} | {draws:,} | {npasses} | "
-                     f"{nbytes / 1e6:.1f} MB |")
+                     f"{nbytes / 1e6:.1f} MB | {pool / 1e6:.1f} MB |")
     lines.append("")
     with open(args.out, "w", newline="\n") as fh:
         fh.write("\n".join(lines))

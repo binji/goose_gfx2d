@@ -105,7 +105,7 @@ fn run<F>(name: const u8[:], samples: i64 = 1) {
     let e = median(end);
     let g = median(gpu);
     print("case ", name, " ", frames, " ", ms(r), " ", ms(e), " ", ms(g), " ", s.instances, " ",
-          s.triangles, " ", s.draws, " ", s.bytes, " ", s.passes);
+          s.triangles, " ", s.draws, " ", s.bytes, " ", s.passes, " ", s.pool_bytes);
 }
 
 // --- shapes ------------------------------------------------------------------------

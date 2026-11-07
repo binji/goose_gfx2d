@@ -4,8 +4,8 @@
 // mask sampler are declared).
 //
 // Clip 0 is none. Each clip is a rounded box or an ellipse, in a space of
-// its own that m and t take pixels to, or a mask texture of the target's
-// size, whose red channel is the coverage; its parent clip applies too
+// its own that m and t take pixels to, or a mask texture of part of the
+// target, whose red channel is the coverage; its parent clip applies too
 // (a mask's already has its parents in it, and its parent is 0).
 
 struct Clip {
@@ -13,7 +13,7 @@ struct Clip {
     vec2 t;
     uint kind;
     uint parent;
-    vec4 geom;      // half extents (rounded box, ellipse); the mask's size
+    vec4 geom;      // half extents (rounded box, ellipse); the mask's size, and the pixel at its corner
     vec4 radii;     // a rounded box's corner radii
 };
 

@@ -148,13 +148,21 @@ let CLIP_SIZE = 64;
 
 // The shaders' uniform blocks, rounded to 16 bytes as std140 does.
 struct FrameUniforms { view: float4 }
-struct BlendUniforms { blend: u32, pad 12 }
-// size: the layer's, in target pixels; scale: target pixels a texel of
-// it; filtered: 1 to run the layer's colors through matrix.
-struct CompositeUniforms { tint: float4, offset: float2, size: float2, opacity: f32, blend: u32, shadow: u32,
-                           clip: u32, scale: f32 = 1.0, filtered: u32 = 0, pad 8,
-                           matrix: ColorMatrix = COLOR_IDENTITY }
-struct BlurUniforms { dir: float2, sigma: f32, scale: f32 = 1.0 }   // scale: source texels a target texel, for a downsample
+struct BlendUniforms { blend: u32, pad 4, origin: float2 }     // origin: the pass's, the target pixel at its texture's corner
+// origin: the pass's; scale: target pixels a texel of the layer; filtered: 1
+// to run the layer's colors through matrix; valid: the pixels of the target
+// the layer has anything for, nothing outside (x0, y0, x1, y1); area: where
+// its texture holds them, in its texels, as if it were the whole target at
+// its resolution (the same order).
+struct CompositeUniforms { tint: float4, offset: float2, origin: float2, opacity: f32, blend: u32, shadow: u32,
+                           clip: u32, scale: f32 = 1.0, filtered: u32 = 0, backdrop_origin: float2,
+                           valid: float4, area: float4, matrix: ColorMatrix = COLOR_IDENTITY }
+// scale: source texels a target texel, for a downsample; origin and
+// src_origin: where the target's and the source's textures start, each in
+// its own texels; src_end: where the source stops, from its texture's
+// corner, which reads go no further than.
+struct BlurUniforms { dir: float2, sigma: f32, scale: f32 = 1.0, origin: float2, src_origin: float2,
+                      src_end: float2, pad 8 }
 
 // How a line or an arc ends.
 let CAP_BUTT = 0;       // at the end point
@@ -194,31 +202,82 @@ struct Renderer {
 var renderer: Renderer;
 
 // Textures a frame draws layers, masks and blurs in, kept from frame to
-// frame and handed out again: free until a frame takes one. One left
-// unused goes after POOL_IDLE frames (a layer drawn now and then keeps its
-// texture), or after POOL_IDLE_OTHER if it is not the target's size: a
-// window resized leaves them behind by the dozen, while a program drawing
-// into a texture and the screen by turns, each with layers, keeps both.
+// frame and handed out again: taken from the pool, and handed back as soon
+// as the last pass that reads them is recorded, so that layers one after
+// another share a texture. One left unused goes after POOL_IDLE frames, or
+// after POOL_IDLE_OTHER if it is not the target's size: a window resized
+// leaves them behind by the dozen, and a small one is cheap to make again,
+// while a program drawing into a texture and the screen by turns, each
+// with layers, keeps both. used: taken and not handed back; drawn: taken
+// this frame at all; released: how many passes the frame had when it was
+// handed back, all of which may read it.
 struct Pooled { texture: gfx::Texture, w: i64, h: i64, format: i32, samples: i32, used: bool,
-                idle: i64 = 0 }
+                drawn: bool = false, idle: i64 = 0, released: i64 = 0 }
 var pool: Pooled[>..<] = [];
+var taken: i64[>..<] = [];      // pool indices, in the order taken, until handed back
 let POOL_IDLE = 8;
 let POOL_IDLE_OTHER = 2;
+let FIT_WASTE = 2;
 
-// A texture of the pool, free this frame, made if there is none.
-fn pooled(w: i64, h: i64, format: i32, samples: i32) -> gfx::Texture {
-    for &t in pool {
-        if !t.used && t.w == w && t.h == h && t.format == format && t.samples == samples {
-            t.used = true;
-            t.idle = 0;
-            return t.texture;
-        }
-    }
+fn take(i: i64) -> gfx::Texture {
+    let t .= pool[i];
+    t.used = true;
+    t.drawn = true;
+    t.idle = 0;
+    taken.push(i);
+    t.texture
+}
+fn make_pooled(w: i64, h: i64, format: i32, samples: i32) -> i64 {
     let usage = if samples > 1 { gfx::COLOR_TARGET } else { gfx::COLOR_TARGET | gfx::SAMPLED };
     let t = gfx::texture(gfx::TextureDesc { format: format, usage: usage, width: w as i32,
                                             height: h as i32, samples: samples });
-    pool.push(Pooled { t, w, h, format, samples, true, 0 });
-    t
+    pool.push(Pooled { t, w, h, format, samples, false, false, 0, 0 });
+    pool.len - 1
+}
+
+// A texture of the pool of just this size, free now, made if there is none.
+fn pooled(w: i64, h: i64, format: i32, samples: i32) -> gfx::Texture {
+    for t, i in pool {
+        if !t.used && t.w == w && t.h == h && t.format == format && t.samples == samples { return take(i); }
+    }
+    take(make_pooled(w, h, format, samples))
+}
+
+// The smallest texture of the pool at least w by h, free since the frame's
+// pass `since` (nothing reads it from there on, though that may be passes
+// ago: a layer's texture is picked when its block has closed), made if
+// there is none. One of more than FIT_WASTE times the area won't do: taking
+// it every frame would keep it from ever going. Its index in the pool.
+fn pooled_fit(w: i64, h: i64, format: i32, since: i64) -> i64 {
+    var best = -1;
+    for t, i in pool {
+        if !t.used && t.samples == 1 && t.format == format && t.w >= w && t.h >= h && t.released <= since &&
+           t.w * t.h <= FIT_WASTE * w * h && (best < 0 || t.w * t.h < pool[best].w * pool[best].h) {
+            best = i;
+        }
+    }
+    if best < 0 { best = make_pooled(w, h, format, 1); }
+    take(best);
+    best
+}
+
+// Everything taken since `mark` (taken.len then) goes back to the pool: the
+// passes so far are the last to read it.
+fn give_back(mark: i64) {
+    for i in taken[mark..taken.len] {
+        let t .= pool[i];
+        t.used = false;
+        t.released = passes.len;
+    }
+    taken.resize(mark);
+}
+
+// What the pool holds, in bytes. A format other than R8 is taken for four
+// bytes a texel: the targets' are.
+fn pool_bytes() -> i64 {
+    var n = 0;
+    for t in pool { n += t.w * t.h * t.samples * (if t.format == gfx::R8 { 1 } else { 4 }); }
+    n
 }
 
 // At a frame's end: the pool's textures the frame left unused are counted
@@ -227,7 +286,7 @@ fn sweep_pool() {
     var keep = 0;
     for t in pool {
         var p = t;
-        if !p.used { p.idle++; }
+        if !p.drawn { p.idle++; }
         let limit = if p.w == state.width && p.h == state.height { POOL_IDLE } else { POOL_IDLE_OTHER };
         if p.idle >= limit {
             gfx::release(p.texture);
@@ -317,6 +376,58 @@ fn note_bounds(lo: float2, hi: float2) {
     extend(b, hi);
 }
 
+// A texture holding part of the target (of the frame's current size), or a
+// lower resolution of it: it starts at (x, y) of the target at that
+// resolution, and what was put there stops at (right, bottom). w and h: the
+// texture's own size, which may be more than that.
+struct Area { tex: gfx::Texture, x: i64, y: i64, w: i64, h: i64, right: i64, bottom: i64 }
+// The target's size, all of it.
+fn whole(t: gfx::Texture) -> Area { Area { t, 0, 0, state.width, state.height, state.width, state.height } }
+
+// Whether layers and masks fit what they draw, or are the target's size. A
+// test turns it off, to compare the two.
+var FIT_LAYERS = true;
+// Layers' textures are this many pixels at a time, so that one a little
+// larger than the last takes the same texture.
+let FIT_STEP = 64;
+
+// A texture of the pool for the pixels `s` of the target, at 1 / factor of
+// its resolution, free since pass `since`.
+fn fit(s_in: Scissor, factor: i64, format: i32, since: i64) -> Area {
+    let s = if FIT_LAYERS { s_in } else { Scissor { 0, 0, state.width, state.height } };
+    let x = s.x / factor;
+    let y = s.y / factor;
+    let right = (s.x + s.w + factor - 1) / factor;
+    let bottom = (s.y + s.h + factor - 1) / factor;
+    fn stepped(n: i64, most: i64) -> i64 { min((n + FIT_STEP - 1) / FIT_STEP * FIT_STEP, most) }
+    let w = stepped(right - x, (state.width + factor - 1) / factor);
+    let h = stepped(bottom - y, (state.height + factor - 1) / factor);
+    let i = pooled_fit(w, h, format, since);
+    Area { pool[i].texture, x, y, pool[i].w, pool[i].h, right, bottom }
+}
+
+// Stands for the texture of a layer or mask being drawn, which is only
+// picked when what it drew is known; one for each open at once.
+fn placeholder() -> gfx::Texture { gfx::Texture { 0xF0000000 + layer_bounds.len as u32 } }
+
+// The passes from `first` on drawing into or reading the placeholder get
+// the real texture.
+fn settle(first: i64, slot: gfx::Texture, a: Area) {
+    var i = first;
+    while i < passes.len {
+        let p .= passes[i];
+        if p.target.id == slot.id {
+            p.target = a.tex;
+            p.x = a.x;
+            p.y = a.y;
+            p.width = a.w;
+            p.height = a.h;
+        }
+        if p.src.tex.id == slot.id { p.src = a; }
+        i++;
+    }
+}
+
 // A frame is passes, in order. A draw pass draws a run of batches into a
 // target, multisampled and resolved into `resolve` where that is given; a
 // blur pass draws `src` blurred one way (or copied, sigma 0) into a target.
@@ -331,11 +442,13 @@ struct Pass {
     clear_color: float4,
     first_batch: i64,
     end_batch: i64,
-    width: i64,             // the target's size, which draws are placed in
+    width: i64,             // the target texture's size
     height: i64,
-    src: gfx::Texture,
+    x: i64,                 // the target pixel at its corner, which draws are placed from
+    y: i64,
+    src: Area,
     blur: BlurUniforms,
-    scissor: Scissor,       // a blur pass's: the pixels it writes
+    scissor: Scissor,       // a blur pass's: the pixels it writes, as the target's at its resolution
 }
 
 // The frame being recorded.
@@ -397,7 +510,8 @@ var warned_ramps = false;
 struct Stats { instances: i64, triangles: i64, draws: i64, paints: i64,
                ramps: i64,      // gradient ramps baked this frame (ones kept from before are not counted)
                bytes: i64,      // uploaded: instances, mesh vertices and draws, references, paints, clips
-               passes: i64, clips: i64 }
+               passes: i64, clips: i64,
+               pool_bytes: i64 }    // held by the pool of layer, mask, blur and canvas textures
 var last_stats: Stats;
 
 var misuse_count = 0;
@@ -440,7 +554,12 @@ fn begin_into(target: gfx::Texture, clear: bool, clear_color: Color, samples: i6
     state = FrameState { drawing: true, target: target, width: info.width, height: info.height,
                          transform: scaling(frame_scale), base: frame_scale, pass: 0, clip: 0,
                          aliased: false };
-    for &t in pool { t.used = false; }
+    for &t in pool {
+        t.used = false;
+        t.drawn = false;
+        t.released = 0;
+    }
+    taken.resize(0);
     passes.resize(0);
     composites.resize(0);
     clips.resize(0);
@@ -451,7 +570,7 @@ fn begin_into(target: gfx::Texture, clear: bool, clear_color: Color, samples: i6
         // Drawn into a multisampled texture, resolved into the target; over
         // the target's contents, copied in first, if it is not cleared.
         let msaa = pooled(info.width, info.height, info.format, samples as i32);
-        if !clear { blur_pass(target, msaa, float2_0, 0.0); }
+        if !clear { blur_pass(whole(target), whole(msaa), float2_0, 0.0); }
         passes.push(Pass { kind: PASS_DRAW, target: msaa, resolve: target, samples: samples as i32,
                            clear: clear, clear_color: premultiplied(clear_color), width: info.width,
                            height: info.height, .. });
@@ -507,11 +626,11 @@ fn open_pass(target: gfx::Texture, resolve: gfx::Texture, samples: i32, clear: b
 // for 0, into `target`, in a pass of its own between the draw passes. A
 // copy into a target `scale` times smaller each way (2 or 4) averages the
 // source's texels into each of the target's.
-fn blur_pass(src: gfx::Texture, target: gfx::Texture, dir: float2, sigma: f32,
+fn blur_pass(src: Area, target: Area, dir: float2, sigma: f32,
              scissor: Scissor = Scissor { .. }, scale: f32 = 1.0) {
-    passes.push(Pass { kind: PASS_BLUR, target: target, samples: 1, src: src,
-                       blur: BlurUniforms { dir: dir, sigma: sigma, scale: scale }, width: state.width,
-                       height: state.height, first_batch: batches.len, end_batch: batches.len,
+    passes.push(Pass { kind: PASS_BLUR, target: target.tex, samples: 1, first_batch: batches.len,
+                       end_batch: batches.len, width: target.w, height: target.h, x: target.x, y: target.y,
+                       src: src, blur: BlurUniforms { dir: dir, sigma: sigma, scale: scale, .. },
                        scissor: scissor, .. });
 }
 
@@ -680,6 +799,16 @@ fn push_frame(u: FrameUniforms) {
         bound.has_frame = true;
     }
 }
+// The scissor `s`, in the target's pixels, within pass p's texture; its
+// width 0 if none of it is.
+fn in_pass(s: Scissor, p: const Pass&) -> Scissor {
+    let x0 = max(s.x - p.x, 0);
+    let y0 = max(s.y - p.y, 0);
+    let x1 = min(s.x + s.w - p.x, p.width);
+    let y1 = min(s.y + s.h - p.y, p.height);
+    if x1 <= x0 || y1 <= y0 { return Scissor { 0, 0, 0, 0 }; }
+    Scissor { x0, y0, x1 - x0, y1 - y0 }
+}
 fn push_blend(u: BlendUniforms) {
     if !bound.has_blend || bound.blend.blend != u.blend {
         gfx::uniforms(gfx::FRAGMENT, 0, u);
@@ -694,7 +823,7 @@ fn flush_batches() {
                          bytes: instances.len * INSTANCE_SIZE + bytes_of(mesh_vertices).len +
                                 mesh_draws.len * MESH_DRAW_SIZE + refs.len * 4 + paints.len * PAINT_SIZE +
                                 clips.len * CLIP_SIZE,
-                         passes: passes.len, clips: clips.len - 1 };
+                         passes: passes.len, clips: clips.len - 1, pool_bytes: pool_bytes() };
     ensure_renderer();
     if batches.len > 0 {
         upload(renderer.refs, renderer.ref_bytes, gfx::BUFFER_VERTEX, bytes_of(refs));
@@ -711,7 +840,8 @@ fn flush_batches() {
     let linear = renderer.samplers[2];      // linear, clamped
     var run = 0;
     for p in passes {
-        let view = float4 { p.width, p.height, 0.0, 0.0 };
+        let view = float4 { p.width, p.height, p.x, p.y };
+        let origin = float2 { p.x, p.y };
         // A draw pass with nothing to draw that clears nothing is no pass.
         if p.kind == PASS_DRAW && p.end_batch == p.first_batch && !p.clear { continue; }
         run++;
@@ -722,9 +852,16 @@ fn flush_batches() {
         bound = Bound { .. };
         if p.kind == PASS_BLUR {
             gfx::bind(renderer.blur);
-            gfx::bind_texture(gfx::FRAGMENT, 0, p.src, linear);
-            gfx::uniforms(gfx::FRAGMENT, 0, p.blur);
-            if p.scissor.w > 0 { gfx::scissor(p.scissor.x, p.scissor.y, p.scissor.w, p.scissor.h); }
+            gfx::bind_texture(gfx::FRAGMENT, 0, p.src.tex, linear);
+            var u = p.blur;
+            u.origin = origin;
+            u.src_origin = float2 { p.src.x, p.src.y };
+            u.src_end = float2 { p.src.right - p.src.x, p.src.bottom - p.src.y };
+            gfx::uniforms(gfx::FRAGMENT, 0, u);
+            if p.scissor.w > 0 {
+                let s = in_pass(p.scissor, p);
+                gfx::scissor(s.x, s.y, s.w, s.h);
+            }
             gfx::draw(3);
             gfx::end_pass();
             continue;
@@ -733,29 +870,28 @@ fn flush_batches() {
             let mask = if b.mask.id != 0 { b.mask } else { renderer.white };
             if b.kind == BATCH_COMPOSITE {
                 let c = composites[b.first];
-                if c.scissor.w < 0 { continue; }      // a clear done by the pass instead
+                let s = in_pass(c.scissor, p);
+                if s.w == 0 { continue; }
                 bind_pipeline(renderer.composite[b.blend]);
                 bind_fragment_texture(0, c.layer, linear);
                 bind_fragment_texture(1, if c.backdrop.id != 0 { c.backdrop } else { renderer.white }, linear);
                 bind_fragment_texture(2, mask, linear);
                 bind_storage(gfx::FRAGMENT, 0, renderer.clips);
-                gfx::uniforms(gfx::FRAGMENT, 0, c.u);
+                var u = c.u;
+                u.origin = origin;
+                gfx::uniforms(gfx::FRAGMENT, 0, u);
                 bound.has_blend = false;
-                if c.scissor.w > 0 {
-                    gfx::scissor(c.scissor.x, c.scissor.y, c.scissor.w, c.scissor.h);
-                    gfx::draw(3);
-                    // Back to the whole target (gfx passes the rectangle on as
-                    // it is, whatever its comment says of a width of 0).
-                    gfx::scissor(0, 0, p.width, p.height);
-                } else {
-                    gfx::draw(3);
-                }
+                gfx::scissor(s.x, s.y, s.w, s.h);
+                gfx::draw(3);
+                // Back to the whole target (gfx passes the rectangle on as
+                // it is, whatever its comment says of a width of 0).
+                gfx::scissor(0, 0, p.width, p.height);
                 continue;
             }
             if b.kind == BATCH_SOLIDS {
                 bind_pipeline(renderer.solid_pipelines[b.blend]);
                 bind_vertex_stage(view);
-                push_blend(BlendUniforms { blend: b.blend as u32 });
+                push_blend(BlendUniforms { blend: b.blend as u32, origin: origin });
                 gfx::draw(b.count, 1, b.first, 0);
                 continue;
             }
@@ -768,7 +904,7 @@ fn flush_batches() {
             bind_fragment_texture(3, mask, linear);
             bind_storage(gfx::FRAGMENT, 0, renderer.paints);
             bind_storage(gfx::FRAGMENT, 1, renderer.clips);
-            push_blend(BlendUniforms { blend: b.blend as u32 });
+            push_blend(BlendUniforms { blend: b.blend as u32, origin: origin });
             // References are absolute, and read as a vertex attribute, so
             // the first vertex offsets them alike on every backend.
             gfx::draw(b.count, 1, b.first, 0);

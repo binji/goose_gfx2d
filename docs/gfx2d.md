@@ -60,7 +60,7 @@ dashed danger line, and outlined text. Each takes
 | `frame(clear, samples = 1) { … }` | draw on the screen, cleared, then `end()`; multisampled when `samples` is 2, 4 or 8 |
 | `draw_into(target, clear, samples = 1) { … }` | the same into a texture of the program's (a `COLOR_TARGET`) |
 | `begin(target, clear, samples = 1)`, `begin(target)`, `begin_screen(…)`, `end()` | the same without a block; `begin(target)` draws over what's there |
-| `stats() -> Stats` | what the last `end()` drew: instances, triangles, draw calls, paints, gradient ramps baked (new that frame), bytes uploaded, passes, clips |
+| `stats() -> Stats` | what the last `end()` drew: instances, triangles, draw calls, paints, gradient ramps baked (new that frame), bytes uploaded, passes, clips, the bytes the texture pool holds |
 
 Draws are recorded and drawn at `end()` in a pass of gfx2d's own. `begin`
 and `end` therefore go between a program's own `gfx` passes, not inside
@@ -251,11 +251,12 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
     uniform blocks).
   * Layer, mask and canvas textures come from a pool kept between frames;
     one unused for eight frames (two, if it is not the target's size) is
-    released.
-  * A layer's texture is the target's size, but only the pixels its block
-    draws, grown by its blur's and shadow's reach, are cleared, blurred and
-    composited (gfx's scissor); a block that draws nothing leaves no
-    passes. `BLEND_KEEP`, `SOURCE_IN`, `SOURCE_OUT` and `DESTINATION_ATOP`
+    released. A layer's and a mask's go back to it as soon as they have
+    been composited, so layers one after another share one.
+  * A layer's texture is the size of the pixels its block draws, grown by
+    its blur's and shadow's reach and rounded up to 64, and so are its
+    blurs' and the copy of its backdrop; a mask is the size of its path. A
+    block that draws nothing leaves no passes. `BLEND_KEEP`, `SOURCE_IN`, `SOURCE_OUT` and `DESTINATION_ATOP`
     composite the whole target, even from a layer that drew nothing, since
     they clear what the layer does not cover.
   * A blur of sigma 5 and up (`BLUR_DOWNSAMPLE_FROM`) runs at half

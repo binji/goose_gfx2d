@@ -32,7 +32,8 @@ pipelines, grows buffers and fills the glyph atlas), then `--frames` timed
 ones. Each column is the median. Every frame of a case draws the same
 thing from the same seeds, so only the timing varies. The table also gives
 what the last frame drew: shape instances, mesh triangles, draw calls, and
-the bytes `end()` uploaded (instances, mesh vertices and indices, paints).
+the bytes `end()` uploaded (instances, mesh vertices and indices, paints),
+and the bytes the pool of layer, mask and blur textures holds.
 
 `end` grows with bytes uploaded faster than in proportion on some drivers:
 goose_gfx's `update_buffer` creates a transfer buffer per call, and on

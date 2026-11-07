@@ -17,7 +17,8 @@ layout(location = 0) in uint a_ref;
 layout(std430, set = 0, binding = 0) readonly buffer Instances { Instance inst[]; };
 layout(std430, set = 0, binding = 1) readonly buffer MeshVertices { MeshVertex mesh_vertices[]; };
 layout(std430, set = 0, binding = 2) readonly buffer MeshDraws { MeshDraw mesh_draws[]; };
-// view: the target's size in pixels.
+// view: the target texture's size in pixels, and the pixel of the frame at
+// its corner.
 layout(set = 1, binding = 0) uniform Frame { vec4 view; };
 
 layout(location = 0) out vec2 v_local;
@@ -51,7 +52,8 @@ const uint ring_inner[24] = uint[24](0u, 0u, 1u, 0u, 1u, 1u,  0u, 0u, 1u, 0u, 1u
                                      0u, 0u, 1u, 0u, 1u, 1u,  0u, 0u, 1u, 0u, 1u, 1u);
 
 vec4 to_clip(vec2 pixel) {
-    return vec4(pixel.x / view.x * 2.0 - 1.0, 1.0 - pixel.y / view.y * 2.0, 0.0, 1.0);
+    vec2 p = pixel - view.zw;
+    return vec4(p.x / view.x * 2.0 - 1.0, 1.0 - p.y / view.y * 2.0, 0.0, 1.0);
 }
 
 void main() {

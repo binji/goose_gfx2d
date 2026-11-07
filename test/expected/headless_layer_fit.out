@@ -1,0 +1,25 @@
+small: 0 channels differ
+fractional opacity and color matrix: 0 channels differ
+blur at each edge: 0 channels differ
+blur and shadow, at two resolutions: 0 channels differ
+shadow inward from the edge: 0 channels differ
+under a rotated clip: 0 channels differ
+screen-space gradient and a clip inside: 0 channels differ
+nested, each mode: 0 channels differ
+modes that clear outside it, small and blurred: 0 channels differ
+the same, blurred: 0 channels differ
+the same, in a layer: 0 channels differ
+nothing of it on the target: 0 channels differ
+a path clip: 0 channels differ
+a path clip around a layer, and one in it: 0 channels differ
+a path clip past the target's edge: 0 channels differ
+a path clip off the target: 0 channels differ
+a path clip in a pixel canvas: 0 channels differ
+a pixel canvas in a layer: 0 channels differ
+multisampled, with a backdrop: 0 channels differ
+past a blurred source-in: 0
+after a layer off the target: 255, 1 draw
+nested: 255,0,0 0,128,0
+20 cards: pool 1 texture, 16384 bytes, as one card's true; the target is 196608
+a full layer: 1 of the target's size
+a card a frame, 10 frames: 1 textures kept, the first idle for 0

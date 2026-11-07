@@ -33,7 +33,10 @@ layout(std430, set = 2, binding = 5) readonly buffer Clips { Clip clips[]; };
 // inside, GLYPH_DIST_SCALE per pixel of distance.
 const float GLYPH_ON_EDGE = 128.0 / 255.0;
 const float GLYPH_DIST_SCALE = 128.0 / 6.0 / 255.0;
-layout(set = 3, binding = 0) uniform Blend { uint blend; };
+layout(set = 3, binding = 0) uniform Blend {
+    uint blend;
+    vec2 origin;        // the pixel of the frame at this pass's corner
+};
 
 layout(location = 0) out vec4 result;
 
@@ -48,8 +51,9 @@ void main() {
         if (v_paint == 0u && v_clip == 0u) {
             c = vec4(tint.rgb * tint.a, tint.a);
         } else {
-            c = paint_color(paints[v_paint], tint, v_user, v_user, gl_FragCoord.xy, ramp, image)
-                * clip_coverage(v_clip, gl_FragCoord.xy);
+            vec2 pixel = gl_FragCoord.xy + origin;
+            c = paint_color(paints[v_paint], tint, v_user, v_user, pixel, ramp, image)
+                * clip_coverage(v_clip, pixel);
         }
         result = blend_out(c, blend);
         return;
@@ -120,8 +124,9 @@ void main() {
         // These are per instance (flat), so the branch is uniform over a
         // primitive, and the derivatives the image's sampling takes stay
         // defined.
-        coverage *= clip_coverage(v_clip, gl_FragCoord.xy);
-        c = paint_color(paints[v_paint], v_color, v_user, v_local, gl_FragCoord.xy, ramp, image) * coverage;
+        vec2 pixel = gl_FragCoord.xy + origin;
+        coverage *= clip_coverage(v_clip, pixel);
+        c = paint_color(paints[v_paint], v_color, v_user, v_local, pixel, ramp, image) * coverage;
     }
     result = blend_out(c, blend);
 }

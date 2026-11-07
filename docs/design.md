@@ -653,8 +653,9 @@ and ends with it.
   * Clips are exact on pixel boundaries, and within about 1/8 px per
     pixel of edge at fractional ones.
 * **Path clips:** `clip_path(path, rule) { }`.
-  * The path is filled (with its fringe) into an R8 mask texture of the
-    target's size, from the pool, in a pass of its own.
+  * The path is filled (with its fringe) into an R8 mask texture from the
+    pool, the size of the path and a border of nothing, in a pass of its
+    own. The clip holds where the texture starts.
   * It's filled under the clips already in effect, so the mask contains
     them and the mask clip's parent is none.
   * Draws inside sample the mask at their pixel, and a mask breaks batches
@@ -662,10 +663,29 @@ and ends with it.
     pass to resume the target.
 * **Layers:** `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur, color_matrix }) { }`,
   or `layer(opacity) { }`.
-  * The block is drawn into a pooled RGBA8 texture of the target's size,
-    cleared, in its own pass, with the clip reset. The clip in effect at
-    the layer applies to its compositing instead, so blurs and shadows are
-    clipped too.
+  * The block is drawn into a pooled RGBA8 texture, cleared, in its own
+    pass, with the clip reset. The clip in effect at the layer applies to
+    its compositing instead, so blurs and shadows are clipped too.
+  * The texture is the size of what the block drew, grown by the blur's
+    and the shadow's reach, in steps of 64 and at most the target's. That
+    is only known when the block closes: passes are records until `end()`,
+    so they draw into a placeholder until then (`settle`), and a nested
+    layer's or a backdrop copy's pass reading the placeholder is settled
+    with them. A pass has an origin, the target pixel at its texture's
+    corner: the vertex shader subtracts it, and fragment shaders add it
+    back wherever they use `gl_FragCoord` (clips, screen-space paints, the
+    composite). Scissors stay in the target's pixels until `flush_batches`.
+  * The texture and its blurs go back to the pool once composited, so
+    layers one after another share them. Passes run in the order they are
+    recorded, so that is safe as long as a layer's texture, picked after
+    its block, is none that its block's passes read: `pooled_fit` takes
+    the pass the layer began at, and each texture says how many passes
+    had been recorded when it was handed back.
+  * A texture may be larger than what it holds, and past that holds
+    nothing useful. A blur stops at the last texel held (`src_end`), and a
+    composite too (`area`), as the sampler would at a texture's edge, so a
+    layer at the target's edge blurs the same; and a composite takes
+    nothing for the pixels the layer does not hold (`valid`).
   * The target's pass then resumes, and a full-target triangle composites
     the layer (`composite.frag`).
   * `NORMAL`, `ADD`, `MULTIPLY` and `REPLACE` composite with gfx's

@@ -340,7 +340,10 @@ fn main() {
     print("nested shadow at half: ", near(70, 70, 128, 128, 128, 255), " ", near(50, 50, 255, 255, 255, 255));
 
     // The pool: a layer's textures of another size than the target's go
-    // after POOL_IDLE_OTHER frames unused, the target's after POOL_IDLE.
+    // after POOL_IDLE_OTHER frames unused, the target's after POOL_IDLE. One
+    // used every frame stays, though it is handed back within each: the
+    // pool is emptied first, as a larger texture would serve the small one.
+    for i in gfx2d::POOL_IDLE { gfx2d::draw_into(target, gfx2d::BLACK) { }; }
     let small = gfx::render_target(64, 64, gfx::RGBA8);
     gfx2d::draw_into(small, gfx2d::BLACK) { gfx2d::layer(0.5) { everything(); }; };
     fn small_ones() -> i64 {

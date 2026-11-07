@@ -1,7 +1,7 @@
 // A layer composited onto the target it was opened over: its texture
-// (premultiplied, the target's size, or `scale` times smaller each way
-// when it was blurred at a lower resolution, and then upsampled here by
-// the linear sampler) at an offset, times opacity, or for a shadow its
+// (premultiplied, of part of the target, at `scale` times less resolution
+// each way when it was blurred at a lower resolution, and then upsampled
+// here by the linear sampler) at an offset, times opacity, or for a shadow its
 // alpha alone in the tint's color; its colors run through a color matrix
 // when it has one; under the clip the layer was opened in;
 // blended by a fixed-function mode (blend_out), or by one of the modes
@@ -20,14 +20,16 @@ layout(std430, set = 2, binding = 3) readonly buffer Clips { Clip clips[]; };
 layout(set = 3, binding = 0) uniform Composite {
     vec4 tint;          // a shadow's color, straight
     vec2 offset;        // where the layer is drawn, from where it was
-    vec2 size;          // the layer's, in target pixels
+    vec2 origin;        // the pixel of the target at this pass's corner
     float opacity;
     uint blend;         // BLEND_*
     uint shadow;        // 1: draw the alpha in the tint
     uint clip;
     float scale;        // target pixels a texel of the layer's texture
     uint filtered;      // 1: run the layer's colors through the matrix
-    vec2 pad1;
+    vec2 backdrop_origin;   // the target pixel at the backdrop's corner
+    vec4 valid;         // the target pixels the layer has anything for: x0, y0, x1, y1
+    vec4 area;          // where its texture holds them, in its texels: its corner, and where they end
     // The color matrix: each straight-alpha channel out a row dotted with
     // the color in, plus its offset.
     vec4 m_r;
@@ -106,11 +108,15 @@ vec4 blended(uint mode, vec4 s, vec4 d) {
 }
 
 void main() {
-    vec2 p = gl_FragCoord.xy - offset;      // where in the layer, target pixels
-    vec4 s = textureLod(layer, p / (scale * vec2(textureSize(layer, 0))), 0.0);
-    // Past the layer's edge there is nothing, not its edge pixels again
-    // (the sampler clamps): a shadow offset inward from the target's edge.
-    if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, size))) s = vec4(0.0);
+    vec2 pixel = gl_FragCoord.xy + origin;
+    vec2 p = pixel - offset;                // where in the layer, target pixels
+    // Reads stop at the last texel it holds: the texture may be larger.
+    vec2 texel = min(p / scale, area.zw - 0.5) - area.xy;
+    vec4 s = textureLod(layer, texel / vec2(textureSize(layer, 0)), 0.0);
+    // Past the layer's edge there is nothing, not its edge pixels again: a
+    // shadow offset inward from the target's edge, a mode composited all
+    // over the target.
+    if (any(lessThan(p, valid.xy)) || any(greaterThan(p, valid.zw))) s = vec4(0.0);
     if (shadow != 0u) s = vec4(tint.rgb, 1.0) * tint.a * s.a;
     if (filtered != 0u) {
         vec4 c = s.a > 0.0 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
@@ -118,11 +124,11 @@ void main() {
         s = vec4(c.rgb * c.a, c.a);
     }
     s *= opacity;
-    float inside = clip_coverage(clip, gl_FragCoord.xy);
+    float inside = clip_coverage(clip, pixel);
     if (blend < BLEND_SCREEN) {
         result = blend_out(s * inside, blend);
         return;
     }
-    vec4 d = textureLod(backdrop, gl_FragCoord.xy / size, 0.0);
+    vec4 d = textureLod(backdrop, (pixel - backdrop_origin) / vec2(textureSize(backdrop, 0)), 0.0);
     result = mix(d, blended(blend, s, d), inside);
 }
