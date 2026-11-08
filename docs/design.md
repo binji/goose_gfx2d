@@ -889,8 +889,10 @@ all of it is built but the sprite atlas.
 **Later**
 
 13. **Filters**: color matrix (sepia, grayscale, hue rotation), bloom, and
-    a custom fragment shader on a layer (the user supplies an
-    `embed_shader` with a fixed interface).
+    a custom fragment shader on a layer, to read what the layer drew. (A
+    shader that makes its own pixels needs no layer: `effect.goose` draws
+    one in the pass it is in, through an `embed_shader` with a fixed
+    interface.)
 14. **Path boolean operations** (union, intersect, difference) and
     offsetting.
 15. **Mesh gradients and gradients along a path.**

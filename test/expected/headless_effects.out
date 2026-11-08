@@ -1,0 +1,15 @@
+values: left 1 middle 129 right 254, amount 127, param 64, outside 0,0,0,255 0,0,0,255
+outset: box 0,0,255,255, past it 255,0,0,255, beyond 0,0,0,255
+rounded: corner 0,0,0,255, edge 0,0,255,255
+rect clip: in 0,0,255,255, out 0,0,0,255
+rounded clip: corner 0,0,0,255, middle 0,0,255,255
+opacity 0.5: blue true
+moved: left 3 middle 131
+nine-slice: left 255,0,0,255, left of middle 255,200,0,255, right 127,200,0,255
+ring: edge 0,0,255,255, top 0,0,255,255, in 0,255,0,255, instances 4
+ring gaps: 0
+100 effects: passes +0, draws +1
+two effects in turn: 8 draws, 1 passes
+in a layer: box 0,0,255,255, past it 255,0,0,255
+misuses: 0
+opened again: 0,0,255,255

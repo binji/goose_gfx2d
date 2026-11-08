@@ -193,6 +193,51 @@ fn main() {
     for y in 12..30 { for x in 12..40 { if red(x, y) != 255 { seams++; } } }
     print("nine-slice seams: ", seams);
 
+    // Tiled edges and a hollow middle: a sheet whose edges are a motif of
+    // red then green, between blue corners.
+    let motif = gfx::texture2d(12, 6);
+    var mdata: u8[>..] = [];
+    for y in 6 {
+        for x in 12 {
+            if x < 4 || x >= 8 { mdata.append([0 as u8, 0, 255, 255]); }
+            else if x < 6 { mdata.append([255 as u8, 0, 0, 255]); }
+            else { mdata.append([0 as u8, 255, 0, 255]); }
+        }
+    }
+    gfx::update_texture(motif, mdata);
+    let msrc = gfx2d::rect_of(0, 0, 12, 6);
+    let minsets = float4 { 4, 2, 4, 2 };
+    // The red runs along the row y from x0 up to x1.
+    fn red_runs(y: i64, x0: i64, x1: i64) -> i64 {
+        var n = 0;
+        for x in x0..x1 { if red(x, y) == 255 && (x == x0 || red(x - 1, y) != 255) { n++; } }
+        n
+    }
+    let tiled = gfx2d::SliceDesc { tile_edges: true, center: false, .. };
+    draw(black) {
+        gfx2d::nine_slice(motif, gfx2d::rect_of(10, 10, 28, 12), msrc, minsets, tiled, gfx2d::WHITE, gfx2d::FILTER_NEAREST);
+    };
+    print("nine-slice tiled: ", red_runs(10, 14, 34), " repeats, corner ", at(11, 11), ", side ", at(11, 16),
+          ", middle ", at(24, 16));
+    // The repeat count rounds, and the motif is squeezed to fit.
+    draw(black) {
+        gfx2d::nine_slice(motif, gfx2d::rect_of(10, 10, 29, 12), msrc, minsets, tiled, gfx2d::WHITE, gfx2d::FILTER_NEAREST);
+    };
+    print("nine-slice tiled, 21 long: ", red_runs(10, 14, 35), " repeats");
+    // Corners twice their size, and the repeats with them.
+    draw(black) {
+        gfx2d::nine_slice(motif, gfx2d::rect_of(10, 10, 56, 24), msrc, minsets,
+                          gfx2d::SliceDesc { dst_insets: float4 { 8, 4, 8, 4 }, tile_edges: true, .. },
+                          gfx2d::WHITE, gfx2d::FILTER_NEAREST);
+    };
+    print("nine-slice scaled: ", red_runs(10, 18, 58), " repeats, corner ", at(17, 13), ", edge ", at(18, 10));
+    // Stretched, as without a desc, but for the hollow middle.
+    draw(black) {
+        gfx2d::nine_slice(motif, gfx2d::rect_of(10, 10, 28, 12), msrc, minsets, gfx2d::SliceDesc { center: false, .. },
+                          gfx2d::WHITE, gfx2d::FILTER_NEAREST);
+    };
+    print("nine-slice stretched: ", red_runs(10, 14, 34), " repeat, middle ", at(24, 16));
+
     // Blend modes.
     draw(gfx2d::BLUE) {
         gfx2d::rect(0, 0, 8, 8, gfx2d::with_blend(gfx2d::solid(gfx2d::RED), gfx2d::BLEND_ADD));

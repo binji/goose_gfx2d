@@ -76,6 +76,9 @@ where it shows:
 | `layers` | layers: a pass, a pass back and a composite each |
 | `small_layers` | small layers with blur and shadow: passes and composites scissored to their contents |
 | `blend_layers` | blend modes needing the backdrop: a copy more each |
+| `effects` | shader effects in the pass they are in: one draw |
+| `effects_interleaved` | the same broken up by shapes: a draw each, no pass |
+| `effects_layered` | the same in layers: the cost in-pass effects avoid |
 | `blur` | separable gaussian blur passes over the whole target, at a quarter and a half of its resolution |
 | `box_shadows` | analytic blurred rounded rects |
 | `ui_scene` | a mix, as an application's frame might be |

@@ -14,6 +14,10 @@ repeat: true; decal: true 0,0,0,255; mirror: true
 gradient x image: true true
 nine-slice: 255,0,0,255 255,0,0,255 0,255,0,255 0,255,0,255 255,0,0,255 255,0,0,255 0,0,0,255
 nine-slice seams: 0
+nine-slice tiled: 5 repeats, corner 0,0,255,255, side 0,0,255,255, middle 0,0,0,255
+nine-slice tiled, 21 long: 5 repeats
+nine-slice scaled: 5 repeats, corner 0,0,255,255, edge 255,0,0,255
+nine-slice stretched: 1 repeat, middle 0,0,0,255
 add: 255,0,255,255; add at 0.4: 102,0,255,255; multiply: 0,0,128,255; replace: 102,0,0,102; opacity: 102,0,153,255
 shared: 105 instances, 4 paints, 1 ramps, 1 draw
 the next frame: 0 ramps baked, the same pixels from the kept one true

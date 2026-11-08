@@ -103,6 +103,7 @@ shape's distance function, and outlines are centered on the edge.
 | `image(tex, dst: Rect, tint, filter)` | stretched over `dst` |
 | `image(tex, dst, src: Rect, tint, filter)` | a part of it, such as a sprite in a sheet; a negative `dst.w` or `dst.h` flips it |
 | `nine_slice(tex, dst, [src,] insets, tint, filter)` | corners at their size, edges stretched, the pieces meeting seamlessly |
+| `nine_slice(tex, dst, src, insets, SliceDesc { dst_insets, tile_edges, center }, tint, filter)` | the corners another size on the screen; the edges and middle repeated a whole number of times; no middle |
 
 `tint` is a `Color`, which multiplies the image, or a `Paint`: its color
 or gradient multiplies the image, and its blend mode and opacity apply
@@ -167,6 +168,39 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `clip_path(path, rule) { … }` | by a path, through a mask texture |
 | `layer(opacity) { … }`, `layer(LayerDesc { opacity, blend, blur, shadow, shadow_offset, shadow_blur, color_matrix }) { … }` | group opacity, blend modes, gaussian blur, drop shadow, a color filter (grayscale, sepia, hue, tint, …) |
 | layer blend modes | `BLEND_NORMAL`, `ADD`, `MULTIPLY`, `REPLACE`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `COLOR_DODGE`, `COLOR_BURN`, `HARD_LIGHT`, `SOFT_LIGHT`, `DIFFERENCE`, `EXCLUSION`; Porter-Duff `ERASE` (destination-out), `KEEP` (destination-in), `SOURCE_IN`, `SOURCE_OUT`, `SOURCE_ATOP`, `DESTINATION_OVER`, `DESTINATION_ATOP`, `XOR`; in a clip, a layer changes only what is inside it |
+
+### Effects (`effect.goose`)
+
+A fragment shader of the program's, run on a box as it is drawn. It draws
+in the pass it is in, so it costs no pass and no texture, and a run of one
+effect is one draw call whatever each box's values are. It sees only those
+values and an image it was drawn with, never what is under it: to read
+that, draw into a layer.
+
+```goose
+let glow = gfx2d::effect(embed_shader("frag", gfx2d::EFFECT_HEAD, """
+    vec4 effect(vec2 px, vec2 uv) {
+        float a = smoothstep(12.0, 0.0, max(box_distance(px), 0.0)) * amount;
+        return vec4(tint * a, a);
+    }
+""", gfx2d::EFFECT_TAIL));
+gfx2d::effect_rect(glow, box, gfx2d::EffectLook { outset: 12.0, amount: 0.8, time: t, .. });
+```
+
+| | |
+|---|---|
+| `effect(fragment_shader)` | once; its pipelines are made when first drawn |
+| `effect_rect(e, box, EffectLook { time, amount, params, radii, outset, ring, color, blend })` | over the box and `outset` past it; with `ring`, only that far in from the edge, in four strips, for a frame on a large box |
+| `nine_slice(e, tex, dst, src, insets, SliceDesc, EffectLook, filter)` | a nine-slice drawn through the effect, `px` and `uv` running over the whole |
+
+`effect` returns a premultiplied color at `px`, pixels from the box's corner
+(negative in the outset), and `uv`, 0 to 1 across the box. The head gives it
+`size`, `radii`, `time`, `amount`, `params[4]`, `tint`,
+`box_distance(px)` (negative inside the rounded box) and `image_here()`.
+The tail applies the opacity (`color`'s alpha), the rounded corners and the
+clips, so an effect can't forget them. A shader can't `#include` gfx2d's
+files, so the head is self-contained; `test/api_check.py` keeps its copies
+the same as the shape shaders'.
 
 ### Pixel art
 

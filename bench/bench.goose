@@ -440,6 +440,29 @@ fn small_layers() {
     }
 }
 
+// 200 button-sized boxes under one shader, each with its own values: one
+// draw, in the pass they are in.
+var box_effect: gfx2d::Effect;
+fn effect_grid<F>() {
+    for k in 200 {
+        var look = gfx2d::EffectLook { time: k * 0.01, amount: (k % 10) / 10.0, outset: 8.0, .. };
+        look.params[0] = float4 { k, 0.0, 0.0, 0.0 };
+        F(gfx2d::rect_of(16 + (k % 14) * 134, 16 + (k / 14) * 64, 120, 40), look);
+    }
+}
+fn effects() { effect_grid() { b, look => gfx2d::effect_rect(box_effect, b, look); }; }
+// The same with a shape between each, as a label between buttons: a draw
+// each, and still no pass.
+fn effects_interleaved() {
+    effect_grid() { b, look =>
+        gfx2d::effect_rect(box_effect, b, look);
+        gfx2d::rect(b.x + 10, b.y + 10, 40, 8, gfx2d::WHITE);
+    };
+}
+// The same effects each in a layer, as one that read its content would be:
+// a pass, a pass back and a composite each.
+fn effects_layered() { effect_grid() { b, look => gfx2d::layer(1.0) { gfx2d::effect_rect(box_effect, b, look); }; }; }
+
 // 10 layers in modes that need the backdrop: a copy pass more each.
 fn blend_layers() {
     seed(18);
@@ -550,6 +573,14 @@ fn main() {
             return;
         }
         target = gfx::render_target(W, H, gfx::RGBA8);
+        box_effect = gfx2d::effect(embed_shader("frag", gfx2d::EFFECT_HEAD, """
+            vec4 effect(vec2 px, vec2 uv) {
+                float d = box_distance(px);
+                float wave = 0.5 + 0.5 * sin(px.x * 0.2 + time * 3.0 + params[0].x);
+                float a = d <= 0.0 ? amount * wave : smoothstep(8.0, 0.0, d) * amount;
+                return vec4(vec3(1.0, 0.5, 0.1) * a, a);
+            }
+        """, gfx2d::EFFECT_TAIL));
         sheet = make_texture(256, 256) { x, y => gfx2d::hsv(((x / 64) + (y / 64) * 4) / 16.0, 0.7, 1.0) };
         other = make_texture(32, 32) { x, y => if (x + y) % 8 < 4 { gfx2d::WHITE } else { gfx2d::GRAY } };
         panel = make_texture(24, 24) { x, y =>
@@ -592,6 +623,9 @@ fn main() {
     run("layers") { f => layers(); };
     run("small_layers") { f => small_layers(); };
     run("blend_layers") { f => blend_layers(); };
+    run("effects") { f => effects(); };
+    run("effects_interleaved") { f => effects_interleaved(); };
+    run("effects_layered") { f => effects_layered(); };
     run("blur") { f => blur(); };
     run("box_shadows") { f => box_shadows(); };
     run("ui_scene") { f => ui_scene(); };

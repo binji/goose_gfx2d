@@ -41,6 +41,7 @@ import paint;
 import path;
 import text;
 import layer;
+import effect;
 
 // --- instances: src/shaders/shape.glsl ------------------------------------------
 
@@ -194,6 +195,8 @@ struct Renderer {
     samplers: gfx::Sampler[6] = [gfx::Sampler { 0 }; 6],
     clips: gfx::Buffer = gfx::Buffer { 0 },
     clip_bytes: i64 = 0,
+    effect_values: gfx::Buffer = gfx::Buffer { 0 },
+    effect_value_bytes: i64 = 0,
     // Layers composited, by gfx blend: the fixed-function modes, and NONE
     // for those the shader blends with the backdrop.
     composite: gfx::Pipeline[4] = [gfx::Pipeline { 0 }; 4],
@@ -327,7 +330,7 @@ let SHAPE_INTERIOR: u32 = 2;    // the interior: six
 var solid_min_pixels: f32 = 48.0;
 var solid_break_pixels: f32 = 65536.0;
 struct Batch { kind: i64, first: i64, count: i64, blend: i32, texture: gfx::Texture, sampler: i64,
-               mask: gfx::Texture }
+               mask: gfx::Texture, effect: i32 = 0 }
 
 // A layer's compositing: its texture (or its blur's) onto the target, with
 // a copy of what was under it where its blend mode needs one.
@@ -588,6 +591,7 @@ fn begin_into(target: gfx::Texture, clear: bool, clear_color: Color, samples: i6
     batches.resize(0);
     saved.resize(0);
     paints.resize(0);
+    effect_values.resize(0);
     paint_hashes.resize(0);
     paint_table.resize(0);
     // Paint 0: the instance's color alone.
@@ -832,6 +836,9 @@ fn flush_batches() {
         upload(renderer.mesh_draws, renderer.mesh_draw_bytes, gfx::BUFFER_STORAGE, bytes_of(mesh_draws));
         upload(renderer.paints, renderer.paint_bytes, gfx::BUFFER_STORAGE, bytes_of(paints));
         upload(renderer.clips, renderer.clip_bytes, gfx::BUFFER_STORAGE, bytes_of(clips));
+        if effect_values.len > 0 {
+            upload(renderer.effect_values, renderer.effect_value_bytes, gfx::BUFFER_STORAGE, bytes_of(effect_values));
+        }
         upload_ramps();
     }
     let atlas = upload_atlas();
@@ -896,6 +903,17 @@ fn flush_batches() {
                 continue;
             }
             let image = if b.texture.id == 0 { renderer.white } else { b.texture };
+            if b.effect != 0 {
+                bind_pipeline(effect_pipeline(b.effect, b.blend));
+                bind_vertex_stage(view);
+                bind_fragment_texture(0, image, renderer.samplers[b.sampler]);
+                bind_fragment_texture(1, mask, linear);
+                bind_storage(gfx::FRAGMENT, 0, renderer.clips);
+                bind_storage(gfx::FRAGMENT, 1, renderer.effect_values);
+                push_blend(BlendUniforms { blend: b.blend as u32, origin: origin });
+                gfx::draw(b.count, 1, b.first, 0);
+                continue;
+            }
             bind_pipeline(renderer.pipelines[b.blend]);
             bind_vertex_stage(view);
             bind_fragment_texture(0, ramps, linear);
@@ -1062,7 +1080,7 @@ fn paint_hash(p: PaintGPU) -> u64 {
 // transform. A Color paints it alone; a Paint as paint.goose says.
 // How a Color or a Paint is drawn: its color, its paint record, and what
 // its batch needs.
-struct PaintKey { color: float4, paint: u32, blend: i32, texture: gfx::Texture, sampler: i64 }
+struct PaintKey { color: float4, paint: u32, blend: i32, texture: gfx::Texture, sampler: i64, effect: i32 = 0 }
 
 fn paint_key(c: Color) -> PaintKey {
     PaintKey { color: to_float4(c), paint: 0, blend: BLEND_NORMAL, texture: gfx::Texture { 0 },
@@ -1188,7 +1206,7 @@ fn batch(kind: i64, first: i64, count: i64, k: PaintKey) {
     let n = batches.len;
     if n > passes[state.pass].first_batch {
         let last .= batches[n - 1];
-        if last.kind == kind && last.blend == blend && last.mask == mask {
+        if last.kind == kind && last.blend == blend && last.mask == mask && last.effect == k.effect {
             if texture.id == 0 || (last.texture == texture && last.sampler == sampler) {
                 last.count += count;
                 return;
@@ -1202,7 +1220,7 @@ fn batch(kind: i64, first: i64, count: i64, k: PaintKey) {
         }
     }
     batches.push(Batch { kind: kind, first: first, count: count, blend: blend, texture: texture,
-                         sampler: sampler, mask: mask });
+                         sampler: sampler, mask: mask, effect: k.effect });
 }
 
 // --- the current transform -------------------------------------------------------------
@@ -1576,23 +1594,83 @@ fn nine_slice(t: gfx::Texture, dst: Rect, insets: float4, tint: Paint, filter: i
     nine_slice_with(t, dst, texture_rect(t), insets, tint, filter);
 }
 
+// How a nine-slice is drawn, past its corners keeping their size and its
+// edges stretching.
+struct SliceDesc {
+    // The corners' size on the screen (left, top, right, bottom), when it
+    // is not their size in the image: any part < 0, the insets as they are.
+    dst_insets: float4 = float4 { -1.0, -1.0, -1.0, -1.0 },
+    // The edges and the middle repeated rather than stretched, at the scale
+    // of the corners beside them, a whole number of times, squeezed or
+    // spread a little to fit: a motif is never cut.
+    tile_edges: bool = false,
+    center: bool = true,        // false: the frame, with nothing in its middle
+}
+fn nine_slice(t: gfx::Texture, dst: Rect, src: Rect, insets: float4, desc: SliceDesc, tint: Color = WHITE,
+              filter: i64 = FILTER_DEFAULT) {
+    nine_slice_with(t, dst, src, insets, desc, tint, filter);
+}
+fn nine_slice(t: gfx::Texture, dst: Rect, src: Rect, insets: float4, desc: SliceDesc, tint: Paint,
+              filter: i64 = FILTER_DEFAULT) {
+    nine_slice_with(t, dst, src, insets, desc, tint, filter);
+}
+
+// How many times a part `unit` long repeats along `length`: the nearest
+// whole number, at least once.
+fn tile_count(length: f32, unit: f32) -> i64 {
+    if unit <= 0.0 { return 1; }
+    max(round(length / unit) as i64, 1)
+}
+
+// The scale of a column or row of a nine-slice: its own for the corners'
+// (0 and 2), and for the middle (1) that of the corners either side.
+fn band_scale(screen: f32[4], image: f32[4], k: i64) -> f32 {
+    let at: i64[3] = [k, 0, 2];
+    for b in at {
+        if b == 1 { continue; }
+        let size = image[b + 1] - image[b];
+        if size > 0.0 { return (screen[b + 1] - screen[b]) / size; }
+    }
+    1.0
+}
+
 fn nine_slice_with(t: gfx::Texture, dst: Rect, src: Rect, insets: float4, tint, filter: i64) {
+    nine_slice_with(t, dst, src, insets, SliceDesc { .. }, tint, filter);
+}
+fn nine_slice_with(t: gfx::Texture, dst: Rect, src: Rect, insets: float4, desc: SliceDesc, tint, filter: i64) {
+    let di = if desc.dst_insets.x < 0.0 || desc.dst_insets.y < 0.0 || desc.dst_insets.z < 0.0 || desc.dst_insets.w < 0.0 {
+        insets
+    } else {
+        desc.dst_insets
+    };
     let sx: f32[4] = [src.x, src.x + insets.x, src.x + src.w - insets.z, src.x + src.w];
     let sy: f32[4] = [src.y, src.y + insets.y, src.y + src.h - insets.w, src.y + src.h];
-    let dx: f32[4] = [dst.x, dst.x + insets.x, dst.x + dst.w - insets.z, dst.x + dst.w];
-    let dy: f32[4] = [dst.y, dst.y + insets.y, dst.y + dst.h - insets.w, dst.y + dst.h];
+    let dx: f32[4] = [dst.x, dst.x + di.x, dst.x + dst.w - di.z, dst.x + dst.w];
+    let dy: f32[4] = [dst.y, dst.y + di.y, dst.y + dst.h - di.w, dst.y + dst.h];
     for j in 3 {
         for i in 3 {
+            if i == 1 && j == 1 && !desc.center { continue; }
             let s = Rect { sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j] };
             let d = Rect { dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j] };
-            // Sides inside the whole are hard, so the pieces meet seamlessly.
-            var hard: u32 = 0;
-            if i > 0 { hard |= FLAG_HARD_LEFT; }
-            if j > 0 { hard |= FLAG_HARD_TOP; }
-            if i < 2 { hard |= FLAG_HARD_RIGHT; }
-            if j < 2 { hard |= FLAG_HARD_BOTTOM; }
-            if s.w > 0.0 && s.h > 0.0 && d.w > 0.0 && d.h > 0.0 {
-                draw_image(t, d, s, true, tint, filter, hard);
+            if s.w <= 0.0 || s.h <= 0.0 || d.w <= 0.0 || d.h <= 0.0 { continue; }
+            // Along an edge, a repeat is as long as the corners' scale across
+            // that edge makes it.
+            let nx = if desc.tile_edges && i == 1 { tile_count(d.w, s.w * band_scale(dy, sy, j)) } else { 1 };
+            let ny = if desc.tile_edges && j == 1 { tile_count(d.h, s.h * band_scale(dx, sx, i)) } else { 1 };
+            for b in ny {
+                let y0 = d.y + d.h * b / ny;
+                let y1 = if b == ny - 1 { d.y + d.h } else { d.y + d.h * (b + 1) / ny };
+                for a in nx {
+                    let x0 = d.x + d.w * a / nx;
+                    let x1 = if a == nx - 1 { d.x + d.w } else { d.x + d.w * (a + 1) / nx };
+                    // Sides inside the whole are hard, so the pieces meet seamlessly.
+                    var hard: u32 = 0;
+                    if i > 0 || a > 0 { hard |= FLAG_HARD_LEFT; }
+                    if j > 0 || b > 0 { hard |= FLAG_HARD_TOP; }
+                    if i < 2 || a < nx - 1 { hard |= FLAG_HARD_RIGHT; }
+                    if j < 2 || b < ny - 1 { hard |= FLAG_HARD_BOTTOM; }
+                    draw_image(t, Rect { x0, y0, x1 - x0, y1 - y0 }, s, true, tint, filter, hard);
+                }
             }
         }
     }

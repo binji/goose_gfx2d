@@ -72,6 +72,25 @@ def goose_structs(src):
     return out
 
 
+def effect_head_problems():
+    """effect.goose's EFFECT_HEAD can't #include (an embed_shader's includes
+    are the caller's), so it carries copies of what the shape shaders share.
+    They have to stay the same."""
+    shaders = os.path.join(ROOT, "src", "shaders")
+    read = lambda name: open(os.path.join(shaders, name)).read().replace("\r\n", "\n")
+    head = open(os.path.join(ROOT, "effect.goose")).read().replace("\r\n", "\n")
+    function = lambda src, sig: re.search(r"^" + re.escape(sig) + r".*?^}\n", src, re.S | re.M).group(0)
+    sdf, paint, clip, cover = read("sdf.glsl"), read("paint.glsl"), read("clip.glsl"), read("clip_coverage.glsl")
+    parts = {
+        "sd_rounded_box": function(sdf, "float sd_rounded_box("),
+        "sd_ellipse": function(sdf, "float sd_ellipse("),
+        "blend_out": function(paint, "vec4 blend_out("),
+        "clip.glsl": clip[clip.index("struct Clip"):].rstrip(),
+        "clip_coverage": cover[cover.index("float clip_coverage"):].rstrip(),
+    }
+    return [f"effect.goose's EFFECT_HEAD differs from the shaders' {name}" for name, text in parts.items() if text not in head]
+
+
 def main():
     header = open(os.path.join(ROOT, "src", "text", "text_api.h")).read()
     goose = open(os.path.join(ROOT, "text.goose")).read()
@@ -88,6 +107,7 @@ def main():
     for cname, gname in STRUCTS.items():
         if cs.get(cname) != gs.get(gname):
             errors.append(f"struct {gname}: fields {gs.get(gname)} in Goose, {cs.get(cname)} in C ({cname})")
+    errors += effect_head_problems()
     for e in errors:
         print(e)
     print(f"api_check: {len(c)} functions, {len(STRUCTS)} structs, {len(errors)} problems")
