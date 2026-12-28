@@ -157,6 +157,7 @@ struct Paint { color, gradient: Gradient, image: Image, image_mode, opacity, ble
 | `byte_at(x, y, s, style, p) -> i64` | the caret nearest a point: the byte offset it goes before, 0 to `s.len` |
 | `load_font(path) -> Font, bool`, `font_from_memory(bytes, index)`, `release(font)` | TrueType or OpenType fonts |
 | `bitmap_font(sheet, cell_w, cell_h, chars) -> Font`, `bitmap_font(sheet, glyphs)`, `struct BitmapGlyph { ch, x, y, w, h, advance, top }` | pixel-art fonts from a sprite sheet: equal cells read left to right and top to bottom, one per character, or glyphs placed one by one for a proportional font. The size is the cell height (a texel a pixel), drawn nearest on whole pixels; every layout call works on them, and a missing character is the fallback's or a blank |
+| `set_small_text_size(pixels)` | text under this size on the screen (16 at first) is drawn from glyphs rasterized at that size, sharper than the distance fields text above it is drawn from; raise it for a program of much text in few sizes, on a high-density screen above all. 0: distance fields always |
 | `default_font()`, `set_default_font(f)`, `add_fallback(f, other)` | the built-in Inter (Latin), and chains of fonts for other characters |
 | `font_ascent`, `font_descent`, `font_line_height` | vertical metrics at a size |
 
@@ -327,7 +328,7 @@ Goose program ──► gfx2d (Goose: shapes, paints, paths, text layout, passes
     scale, is drawn from glyphs rasterized as coverage at its size in
     pixels instead, one per size in the same atlas, a texel to a pixel at
     pens rounded to whole pixels. A distance field from 48 px blurs text
-    that small.
+    that small. `set_small_text_size` moves the 16.
   * The built-in font is a 48 KB Latin subset of Inter 4.1 (OFL 1.1), in
     `third_party/fonts/` with the script that made it.
 

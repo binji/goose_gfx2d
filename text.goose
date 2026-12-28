@@ -13,7 +13,7 @@
 // and turns smoothly, takes any Paint (gradients, images, blend modes), and
 // an outline is the same glyph drawn as a stroke of its distance field.
 //
-// Small text is the exception: below SMALL_TEXT_SIZE pixels, where nothing
+// Small text is the exception: below small_text_size pixels, where nothing
 // turns it or scales it unevenly, a distance field rasterized at BASE_SIZE
 // is blurrier than the glyph rasterized at its size, so each glyph is
 // rasterized at its size as coverage, into the same atlas, and drawn texel
@@ -272,8 +272,17 @@ let GLYPH_ON_EDGE: u8 = 128;
 let GLYPH_DIST_SCALE: f32 = 128.0 / 6.0;     // atlas value per pixel of distance
 let ATLAS_W = 1024;
 // Text smaller than this, in pixels, is drawn from coverage glyphs
-// rasterized at its size (when its transform allows: text()).
+// rasterized at its size (when its transform allows: text()), unless
+// set_small_text_size says another size.
 let SMALL_TEXT_SIZE = 16.0;
+var small_text_size = SMALL_TEXT_SIZE;
+// Text smaller than `pixels` is drawn from glyphs rasterized at its size, a
+// texel to a pixel, which is sharper than a distance field; from there up it
+// is drawn from distance fields, which any size and transform can share. A
+// program whose text keeps to a few sizes, as a reader of text does, can
+// raise it past all of them: each size takes room in the atlas of its own.
+// 0 draws all text from distance fields.
+fn set_small_text_size(pixels: f64) { small_text_size = pixels; }
 // A coverage glyph's size is kept in steps of 1/SIZE_STEPS pixel.
 let SIZE_STEPS = 64.0;
 // How tall the atlas may grow; a variable so a test can fill it.
@@ -1027,7 +1036,7 @@ fn place_glyphs<F>(x: f64, y: f64, s: const u8[:], style: TextStyle) {
     let stroke = style.outline > 0.0;
     // Small, so drawn from coverage glyphs rasterized at its size in pixels.
     let pixels = style.size * m.a;
-    let small = plain && !stroke && pixels < SMALL_TEXT_SIZE;
+    let small = plain && !stroke && pixels < small_text_size;
     let size_steps = if small { max(round(pixels * SIZE_STEPS), 1.0) as u64 } else { 0 };
     let glows = glowing(style);
     let reach = min((style.glow as f32) / k, GLYPH_PAD as f32);

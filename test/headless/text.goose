@@ -170,6 +170,15 @@ fn main() {
         gfx2d::translate(100, 50) { gfx2d::rotate(0.5) { gfx2d::text(0, 0, "QQ", 12, black); }; };
     };
     print("small Qs: ", gfx2d::glyph_count - small_before, " more, for 10 px and 12 px");
+    // What counts as small is the program's to say.
+    let raised_before = gfx2d::glyph_count;
+    gfx2d::set_small_text_size(40);
+    gfx2d::draw_into(target, gfx2d::WHITE) {
+        gfx2d::text(0, 0, "QQ", 26, black);
+        gfx2d::text(0, 50, "QQ", 40, black);
+    };
+    gfx2d::set_small_text_size(gfx2d::SMALL_TEXT_SIZE);
+    print("small up to 40 px: ", gfx2d::glyph_count - raised_before, " more, for 26 px");
 
     // Small text is drawn from glyphs rasterized at its size: pixel for
     // pixel what stb_truetype rasterizes at 12 px, each glyph at its pen
