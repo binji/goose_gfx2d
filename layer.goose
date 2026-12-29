@@ -252,6 +252,7 @@ fn composite_mode(back: Pass, content: Area, valid: Scissor, blend: i64, opacity
         backdrop = fit(sc, 1, gfx::RGBA8, passes.len);
         close_pass();
         blur_pass(whole(if back.resolve.id != 0 { back.resolve } else { back.target }), backdrop, float2_0, 0.0, sc);
+        if back.resolve.id != 0 { refill(back.target, back.resolve); }
         open_pass(back.target, back.resolve, back.samples, false);
     }
     composite(content, backdrop, CompositeUniforms { opacity: opacity as f32, blend: clamp(blend, 0, BLEND_LAST) as u32,

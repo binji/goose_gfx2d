@@ -432,8 +432,9 @@ fn settle(first: i64, slot: gfx::Texture, a: Area) {
 }
 
 // A frame is passes, in order. A draw pass draws a run of batches into a
-// target, multisampled and resolved into `resolve` where that is given; a
-// blur pass draws `src` blurred one way (or copied, sigma 0) into a target.
+// target, multisampled and resolved into `resolve` where that is given (in
+// the end only by some: resolve_where_read); a blur pass draws `src` blurred
+// one way (or copied, sigma 0) into a target.
 let PASS_DRAW = 0;
 let PASS_BLUR = 1;
 struct Pass {
@@ -573,7 +574,7 @@ fn begin_into(target: gfx::Texture, clear: bool, clear_color: Color, samples: i6
         // Drawn into a multisampled texture, resolved into the target; over
         // the target's contents, copied in first, if it is not cleared.
         let msaa = pooled(info.width, info.height, info.format, samples as i32);
-        if !clear { blur_pass(whole(target), whole(msaa), float2_0, 0.0); }
+        if !clear { refill(msaa, target); }
         passes.push(Pass { kind: PASS_DRAW, target: msaa, resolve: target, samples: samples as i32,
                            clear: clear, clear_color: premultiplied(clear_color), width: info.width,
                            height: info.height, .. });
@@ -606,6 +607,7 @@ fn end() {
     check();
     state.drawing = false;
     close_pass();
+    resolve_where_read();
     flush_batches();
     sweep_pool();
 }
@@ -636,6 +638,35 @@ fn blur_pass(src: Area, target: Area, dir: float2, sigma: f32,
                        end_batch: batches.len, width: target.w, height: target.h, x: target.x, y: target.y,
                        src: src, blur: BlurUniforms { dir: dir, sigma: sigma, scale: scale, .. },
                        scissor: scissor, .. });
+}
+
+// The multisampled `msaa` filled with what it was resolved into, all the
+// samples of a pixel alike, to draw on over that. Between draw passes.
+fn refill(msaa: gfx::Texture, resolved: gfx::Texture) {
+    blur_pass(whole(resolved), whole(msaa), float2_0, 0.0);
+    passes[passes.len - 1].clear = true;        // its samples are gone, and gfx won't load them
+}
+
+// Whether a pass does nothing: a draw pass with nothing to draw that clears
+// nothing.
+fn is_idle(p: const Pass&) -> bool { p.kind == PASS_DRAW && p.end_batch == p.first_batch && !p.clear }
+
+// A pass that resolves is the last to have the samples: gfx drops them then,
+// and keeps them from any other pass to the next. So of the passes into the
+// multisampled target only those resolve whose picture is read before another
+// draws on: the last, and the last before what is under a layer is copied.
+fn resolve_where_read() {
+    var is_read = true;
+    var i = passes.len;
+    while i > 0 {
+        i--;
+        let p = &passes[i];
+        if p.resolve.id != 0 && !is_idle(p) {
+            if !is_read { p.resolve = gfx::Texture { 0 }; }
+            is_read = false;
+        }
+        if p.kind == PASS_BLUR && p.src.tex.id == state.target.id { is_read = true; }
+    }
 }
 
 // Whether the current pass antialiases by samples, so paths need no fringe.
@@ -849,8 +880,7 @@ fn flush_batches() {
     for p in passes {
         let view = float4 { p.width, p.height, p.x, p.y };
         let origin = float2 { p.x, p.y };
-        // A draw pass with nothing to draw that clears nothing is no pass.
-        if p.kind == PASS_DRAW && p.end_batch == p.first_batch && !p.clear { continue; }
+        if is_idle(p) { continue; }
         run++;
         var desc = gfx::PassDesc { clear_color: p.clear, color_value: p.clear_color, .. };
         desc.color[0] = p.target;

@@ -66,6 +66,11 @@ Draws are recorded and drawn at `end()` in a pass of gfx2d's own. `begin`
 and `end` therefore go between a program's own `gfx` passes, not inside
 one, and 2D can go before or after 3D and `ui`.
 
+In a multisampled frame, shapes that share an edge cover it between them. A
+layer whose blend mode reads the backdrop (`BLEND_SCREEN` and those after it)
+ends that for what was drawn before it: a shape drawn later along the edge of
+an earlier one shows a hairline there, as in a frame without samples.
+
 ### Transforms (`transform.goose`)
 
 | | |

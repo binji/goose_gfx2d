@@ -731,8 +731,17 @@ and ends with it.
 * **Multisampled frames:** `begin(target, clear, samples)` and
   `frame(clear, samples) { }`.
   * The frame draws into a pooled multisampled texture that resolves into
-    the target at every pass end. gfx stores multisampled contents across
-    passes, so layers and path clips can split the frame.
+    the target. Layers, path clips and pixel canvases split the frame into
+    passes, and gfx keeps the samples from one to the next, but drops them
+    in a pass that resolves. So `resolve_where_read`, at `end()`, leaves
+    the resolve to the last pass that draws into it.
+  * A layer whose mode blends with the backdrop needs the picture so far,
+    so the pass before it resolves too, and `refill` then copies the picture
+    back over the samples. From there on all the samples of a pixel are
+    alike: what is drawn later along the edge of something earlier shows a
+    hairline there, as it does in a frame without samples. A store
+    that also resolves (SDL_GPU has one, gfx doesn't offer it) would keep
+    them.
   * Paths drawn into it get no fringe, since the samples antialias them.
     Analytic shapes keep their own antialiasing.
   * Drawing over a target without clearing copies it in first.
@@ -748,10 +757,11 @@ and ends with it.
     benchmark's process time, in the Intel Vulkan driver), which only
     fewer texture changes, an atlas, can cut.
   * A blur pass draws a texture blurred one way, or copied, into another.
-  * A layer adds 2 passes, a backdrop blend mode 2 more, each blur 2 (and
-    one downsample at a lower resolution, shared by a blur and a shadow at
-    the same one), and a path clip 2. A draw pass with nothing to draw
-    that clears nothing is skipped.
+  * A layer adds 2 passes, a backdrop blend mode 2 more (3 in a
+    multisampled frame), each blur 2 (and one downsample at a lower
+    resolution, shared by a blur and a shadow at the same one), and a path
+    clip 2. A draw pass with nothing to draw that clears nothing is
+    skipped.
   * A layer's passes touch only the pixels its block drew (the bounds of
     its instances' quads and its meshes' vertices, and of the layers
     inside it), grown by the reach of its blur and its shadow: the clear
